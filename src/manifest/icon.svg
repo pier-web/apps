@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffb347"/>
+      <stop offset="1" stop-color="#f06a1d"/>
+    </linearGradient>
+    <linearGradient id="sheet" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#fff3e8"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#8a3200" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <g filter="url(#shadow)">
+    <path d="M300 230h300l140 140v400a44 44 0 0 1-44 44H300a44 44 0 0 1-44-44V274a44 44 0 0 1 44-44Z" fill="url(#sheet)"/>
+  </g>
+  <path d="M600 230v96a44 44 0 0 0 44 44h96Z" fill="#ffd2ad"/>
+  <g fill="none" stroke="#f06a1d" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M392 470c-34 0-44 14-44 40v40c0 22-12 34-36 34 24 0 36 12 36 34v40c0 26 10 40 44 40"/>
+    <path d="M604 470c34 0 44 14 44 40v40c0 22 12 34 36 34-24 0-36 12-36 34v40c0 26-10 40-44 40"/>
+  </g>
+  <g stroke-linecap="round" stroke-width="30">
+    <path d="M444 540h108" stroke="#2b2b2e"/>
+    <path d="M444 600h72" stroke="#f5a05f"/>
+    <path d="M444 660h96" stroke="#2b2b2e" stroke-opacity="0.35"/>
+  </g>
+</svg>

@@ -11,7 +11,7 @@
 //
 // Без зависимостей: только Node 18+ (fetch, AbortSignal.timeout).
 
-import { readFile, writeFile, mkdir, rm, cp } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rm, cp, readdir } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
@@ -24,6 +24,11 @@ const OUT = path.join(ROOT, 'dist');
 const SRC = path.join(ROOT, 'src');
 const TIMEOUT_MS = 15_000;
 const USER_AGENT = 'PierStoreBuilder/1';
+// Свой сайт магазина. Его приложения (Manifest Editor на /manifest/) сборка читает
+// из src/, а не из сети: иначе новое приложение не попало бы в каталог, пока не
+// выложено, а выложить его можно только сборкой — курица и яйцо. Так же и
+// правка их манифеста видна в витрине той же выкладкой, а не следующей.
+const SELF_ORIGIN = 'https://apps.bythe.net';
 
 // Те же имена, что принимает Pier (docs/pier.md, «Разрешения»). Неизвестное —
 // ошибка: Pier его отбросит, а магазин показал бы обещание, которого нет.
@@ -44,7 +49,25 @@ const LANGS = ['en', 'ru'];
 
 class CatalogError extends Error {}
 
+/** Адрес на своём сайте → файл в src/ (папка — её index.html); чужой адрес — null. */
+function localSource(url) {
+  const u = new URL(url);
+  if (u.origin !== SELF_ORIGIN) return null;
+  const relative = decodeURIComponent(u.pathname).replace(/^\/+/, '');
+  const file = path.join(SRC, relative.endsWith('/') || !relative ? relative + 'index.html' : relative);
+  if (!file.startsWith(SRC + path.sep)) throw new CatalogError(`${url}: path escapes src/`);
+  return file;
+}
+
 async function fetchChecked(url, accept) {
+  const local = localSource(url);
+  if (local) {
+    try {
+      return new Response(await readFile(local));
+    } catch {
+      throw new CatalogError(`${url}: no such file ${path.relative(ROOT, local)}`);
+    }
+  }
   const response = await fetch(url, {
     headers: { 'user-agent': USER_AGENT, accept },
     redirect: 'follow',
@@ -114,8 +137,11 @@ const run = promisify(execFile);
 async function pierCheck(manifestURL) {
   const binary = process.env.PIER_CHECK;
   if (!binary) return [];
+  // Свой манифест ещё может быть не выложен — линтер читает файл из src/ (без
+  // правил origin: у локального файла их нет, это проверяет loadApp выше).
+  const target = localSource(manifestURL) ?? manifestURL;
   try {
-    const { stdout } = await run(binary, ['check', manifestURL, '--json'], { timeout: 60_000 });
+    const { stdout } = await run(binary, ['check', target, '--json'], { timeout: 60_000 });
     return JSON.parse(stdout);
   } catch (error) {
     // Код 1 — в манифесте ошибки: отчёт всё равно в stdout.
@@ -222,6 +248,42 @@ function renderPage(template, apps, lang) {
   });
 }
 
+const versionOf = async (file) => createHash('sha256').update(await readFile(file)).digest('hex').slice(0, 8);
+
+/**
+ * Приложения в подпапках src/ (src/manifest/ — Manifest Editor): метка версии,
+ * как у витрины, — у ссылок на .css/.js в index.html и у import в модулях,
+ * иначе часовой кэш отдал бы новый app.js со старым lint.js.
+ */
+async function versionApps() {
+  for (const dir of ['manifest']) {
+    const srcDir = path.join(SRC, dir);
+    const outDir = path.join(OUT, dir);
+    // Своим файлам — одна метка на всю папку: import тянет import, и метка по
+    // одному файлу не заметила бы правку в его зависимости.
+    const hash = createHash('sha256');
+    for (const name of (await readdir(srcDir)).sort()) hash.update(name).update(await readFile(path.join(srcDir, name)));
+    const own = hash.digest('hex').slice(0, 8);
+    const stamp = async (text, pattern) => {
+      let result = text;
+      for (const match of [...text.matchAll(pattern)]) {
+        const ref = match[2];
+        const file = path.resolve(srcDir, ref);
+        if (!file.startsWith(SRC + path.sep)) continue;
+        const version = ref.startsWith('../') ? await versionOf(file) : own;
+        result = result.replace(match[0], `${match[1]}${ref}?v=${version}${match[3]}`);
+      }
+      return result;
+    };
+    const html = path.join(outDir, 'index.html');
+    await writeFile(html, await stamp(await readFile(html, 'utf8'), /((?:src|href)=")((?:\.\.\/)?[\w.-]+\.(?:css|js))(")/g));
+    for (const name of (await readdir(srcDir)).filter((n) => n.endsWith('.js'))) {
+      const file = path.join(outDir, name);
+      await writeFile(file, await stamp(await readFile(file, 'utf8'), /(from ')((?:\.\.?\/)[\w.-]+\.js)(')/g));
+    }
+  }
+}
+
 async function main() {
   const catalog = JSON.parse(await readFile(path.join(ROOT, 'catalog.json'), 'utf8'));
   const seen = new Set();
@@ -251,7 +313,10 @@ async function main() {
   await rm(OUT, { recursive: true, force: true });
   await mkdir(path.join(OUT, 'icons'), { recursive: true });
   await mkdir(path.join(OUT, 'shots'), { recursive: true });
-  await cp(SRC, OUT, { recursive: true, filter: (p) => !p.endsWith('index.html') });
+  // index.html витрины — шаблон, его рендерит renderPage ниже; остальное (и
+  // приложения магазина в своих папках) — как есть, с метками версий ниже.
+  await cp(SRC, OUT, { recursive: true, filter: (p) => p !== path.join(SRC, 'index.html') });
+  await versionApps();
 
   const apps = loaded.map((a) => a.record)
     .sort((a, b) => (b.featured - a.featured) || a.name.localeCompare(b.name));

@@ -1,0 +1,29 @@
+{
+  "id": "/manifest/",
+  "name": "Manifest Editor",
+  "short_name": "Manifest",
+  "description": "Create and edit web app manifests for Pier, with Pier’s own install checks.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "/manifest/",
+  "scope": "/manifest/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#f06a1d",
+  "categories": ["utilities", "productivity"],
+  "icons": [
+    { "src": "/manifest/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/manifest/icon-1024.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" },
+    { "src": "/manifest/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "translations": {
+    "ru": {
+      "name": "Редактор манифестов",
+      "short_name": "Манифест",
+      "description": "Создание и правка манифестов веб-приложений для Pier — с проверками самого Pier."
+    }
+  },
+  "epwa": {
+    "permissions": ["files", "network"]
+  }
+}

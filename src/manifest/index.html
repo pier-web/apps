@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Manifest Editor — web app manifests for Pier</title>
+<meta name="description" content="Create and edit a web app manifest for Pier: a form and live JSON side by side, Pier’s own install checks and Pier Store rules.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Manifest Editor">
+<meta property="og:description" content="Create and edit a web app manifest for Pier, with Pier’s install checks.">
+<link rel="icon" href="icon-512.png" type="image/png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://apps.bythe.net/manifest/">
+<!-- Токены, каркас (боковая панель, верхняя полоса, кнопки) и темы macOS /
+     Windows 11 / GNOME — общие с магазином; своё у редактора — в app.css рядом. -->
+<link rel="stylesheet" href="../app.css">
+<link rel="stylesheet" href="app.css">
+<script src="../boot.js"></script>
+</head>
+<body>
+<div class="shell" id="shell">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content" id="content">
+    <noscript><p class="noscript">Manifest Editor needs JavaScript.</p></noscript>
+  </main>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
