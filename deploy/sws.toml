@@ -1,0 +1,25 @@
+[general]
+host = "0.0.0.0"
+port = 80
+root = "/public"
+log-level = "warn"
+directory-listing = false
+compression = true
+
+[advanced]
+
+# Всё своё: иконки и скриншоты приложений сборка кладёт сюда же, на чужие
+# сайты страница не ходит. Переход по epwa:// под CSP не попадает.
+[[advanced.headers]]
+source = "**/*"
+[advanced.headers.headers]
+Content-Security-Policy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+X-Content-Type-Options = "nosniff"
+Referrer-Policy = "strict-origin-when-cross-origin"
+Cache-Control = "public, max-age=3600"
+
+# Страница, каталог и манифест меняются с каждой выкладкой — свежесть проверять всегда.
+[[advanced.headers]]
+source = "{/,**/*.html,**/*.json,**/*.webmanifest}"
+[advanced.headers.headers]
+Cache-Control = "no-cache"

@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "Pier Store",
+  "short_name": "Store",
+  "description": "Desktop apps for Pier.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ececee",
+  "theme_color": "#ececee",
+  "icons": [
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-1024.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }
+  ]
+}

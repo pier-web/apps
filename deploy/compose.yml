@@ -1,0 +1,29 @@
+# Pier Store на 135.181.155.244: https://apps.bythe.net за Traefik (сеть public).
+# Статика собирается локально (node build.mjs) и выкладывается в ./site —
+# см. deploy.sh. Раздаёт static-web-server: для файлов без логики nginx не нужен.
+
+services:
+  web:
+    image: joseluisq/static-web-server:2-alpine
+    container_name: apps-bythe-net
+    restart: unless-stopped
+    environment:
+      SERVER_CONFIG_FILE: /etc/sws.toml
+    volumes:
+      - ./site:/public:ro
+      - ./sws.toml:/etc/sws.toml:ro
+    networks:
+      - public
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=public
+      - traefik.http.services.apps-store.loadbalancer.server.port=80
+      - traefik.http.routers.apps-store.rule=Host(`apps.bythe.net`)
+      - traefik.http.routers.apps-store.entrypoints=websecure
+      - traefik.http.routers.apps-store.tls=true
+      - traefik.http.routers.apps-store.tls.certresolver=le
+      - traefik.http.routers.apps-store.tls.domains[0].main=apps.bythe.net
+
+networks:
+  public:
+    external: true

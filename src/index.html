@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<link rel="icon" href="{{root}}icon-512.png" type="image/png">
+<link rel="manifest" href="{{root}}manifest.webmanifest">
+<meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://apps.bythe.net/{{path}}">
+<link rel="alternate" hreflang="en" href="https://apps.bythe.net/">
+<link rel="alternate" hreflang="ru" href="https://apps.bythe.net/ru/">
+<link rel="stylesheet" href="{{root}}app.css">
+<script src="{{root}}boot.js"></script>
+</head>
+<body>
+<!-- Магазин — приложение, а не сайт: боковая панель, вид справа. Всё рисует
+     app.js из данных ниже; без скрипта остаётся простой список со ссылками. -->
+<div class="shell" id="shell">
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar__top">
+      <label class="search">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <input id="search" type="search" autocomplete="off" spellcheck="false">
+      </label>
+    </div>
+    <nav class="sidebar__nav" id="nav"></nav>
+    <div class="sidebar__foot" id="sidebarFoot"></div>
+  </aside>
+  <main class="content" id="content">
+    <noscript>{{noscript}}</noscript>
+  </main>
+</div>
+<script type="application/json" id="store-data">{{storeData}}</script>
+<script type="module" src="{{root}}app.js"></script>
+</body>
+</html>

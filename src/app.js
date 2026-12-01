@@ -1,0 +1,282 @@
+// Pier Store — интерфейс приложения: боковая панель (поиск, обзор, категории,
+// «Добавить приложение») и вид справа. Маршрут — в адресе (#/, #/category/<id>,
+// #/app/<slug>, #/developers), так что «назад» в окне и прямые ссылки работают.
+// Установка — штатная ссылка epwa://launch (pier-launch.js): Pier сам покажет
+// диалог с разрешениями, у магазина никаких особых прав нет.
+import { launchApp, canInstallApp } from './pier-launch.js';
+
+const data = JSON.parse(document.getElementById('store-data').textContent);
+const { ui, apps, root } = data;
+const lang = data.lang;
+const inPier = !!window.epwa;
+const installable = inPier || canInstallApp();
+const bySlug = new Map(apps.map((app) => [app.slug, app]));
+const content = document.getElementById('content');
+const search = document.getElementById('search');
+
+// ---------- Мелочи ----------
+function el(tag, props = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === 'class') node.className = value;
+    else if (key === 'text') node.textContent = value;
+    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else if (value !== false && value != null) node.setAttribute(key, value === true ? '' : value);
+  }
+  node.append(...children);
+  return node;
+}
+const svg = (paths) => {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  node.setAttribute('viewBox', '0 0 20 20');
+  node.setAttribute('aria-hidden', 'true');
+  node.innerHTML = paths;
+  return node;
+};
+const ICONS = {
+  discover: '<path d="M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15Z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m12.9 7.1-1.7 4.1-4.1 1.7 1.7-4.1 4.1-1.7Z" fill="currentColor"/>',
+  developers: '<path d="m7 6-4 4 4 4M13 6l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+  music: '<path d="M8 15.5V5l8-1.8v10.3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="6" cy="15.5" r="2" fill="currentColor"/><circle cx="14" cy="13.5" r="2" fill="currentColor"/>',
+  communication: '<path d="M4 5.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-3.5 3v-3H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
+  productivity: '<rect x="3" y="6" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7.5 6V4.5h5V6" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+  media: '<rect x="3" y="4.5" width="14" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7.5" cy="8.5" r="1.4" fill="currentColor"/><path d="m4 14 4-3.5 3 2.5 2-1.5 3 2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
+  developer: '<path d="m7 6-4 4 4 4M13 6l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+  utilities: '<path d="M12.5 3.5a3.5 3.5 0 0 0-3.3 4.7L4 13.4 6.6 16l5.2-5.2a3.5 3.5 0 0 0 4.7-3.3l-2 2-2.3-.4-.4-2.3 2-2Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>',
+  education: '<path d="m2.5 7.5 7.5-3.5 7.5 3.5-7.5 3.5-7.5-3.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M5.5 9v4c1.3 1.3 2.8 2 4.5 2s3.2-.7 4.5-2V9" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+  finance: '<rect x="2.5" y="5" width="15" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2.5 8.5h15" stroke="currentColor" stroke-width="1.6"/>',
+  games: '<path d="M6 7h8a3.5 3.5 0 0 1 3.4 4.4l-.6 2.3a1.8 1.8 0 0 1-3 .8L12 13H8l-1.8 1.5a1.8 1.8 0 0 1-3-.8l-.6-2.3A3.5 3.5 0 0 1 6 7Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>',
+  other: '<rect x="3.5" y="3.5" width="5" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="11.5" y="3.5" width="5" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3.5" y="11.5" width="5" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="11.5" y="11.5" width="5" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+};
+const icon = (app) => root + app.icon;
+const describe = (app) => app.description[lang] || app.description.en || '';
+const host = (app) => new URL(app.origin).host;
+const category = (id) => data.categories[id] || id;
+// Формы слов: en — [one, other, other]; ru — [один, два-четыре, пять].
+function plural(n, words) {
+  const d = n % 10, h = n % 100;
+  const form = lang === 'ru'
+    ? (d === 1 && h !== 11 ? 0 : d >= 2 && d <= 4 && (h < 12 || h > 14) ? 1 : 2)
+    : (n === 1 ? 0 : 1);
+  return `${n} ${words[form]}`;
+}
+// Цвет текста на поле приложения: светлый или тёмный по яркости theme_color.
+function colors(app) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(app.themeColor || '');
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  const lin = (c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  const l = 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  return { c: '#' + m[1], on: l > 0.45 ? '#1d1d1f' : '#ffffff' };
+}
+
+// ---------- «Получить» ----------
+/** В Pier — сразу диалог установки; в браузере на Mac — Pier, а нет его —
+ *  подсказка скачать; на остальном — просто сайт. */
+function getButton(app, { big = false, note = null } = {}) {
+  const button = el('button', { class: big ? 'pill pill--big' : 'pill', type: 'button', text: installable ? ui.get : ui.open });
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    event.preventDefault();
+    if (!installable) { location.href = app.startURL; return; }
+    const say = (text) => { if (note) { note.textContent = text; note.hidden = !text; } };
+    button.disabled = true;
+    if (inPier) button.textContent = ui.launching;
+    const restore = () => { button.disabled = false; button.textContent = ui.get; };
+    launchApp({
+      manifest: app.manifest,
+      onLaunched: () => setTimeout(restore, 1200),
+      onMissing: () => { restore(); if (!inPier) say(ui.missing); },
+    });
+    if (inPier) setTimeout(restore, 2500);
+  });
+  return button;
+}
+
+// ---------- Боковая панель ----------
+const usedCategories = [...new Set(apps.flatMap((a) => a.categories))];
+function renderNav(current) {
+  const item = (href, label, key, count) => el('a', { class: 'navItem', href, 'aria-current': current === key ? 'page' : false }, [
+    svg(ICONS[key.replace(/^cat:/, '')] || ICONS.other), el('span', { text: label }), count != null ? el('span', { class: 'count', text: String(count) }) : '',
+  ]);
+  const nav = document.getElementById('nav');
+  nav.replaceChildren(
+    item('#/', ui.discover, 'discover'),
+    el('p', { class: 'navGroup', text: ui.categories }),
+    ...usedCategories.map((id) => item(`#/category/${id}`, category(id), `cat:${id}`, apps.filter((a) => a.categories.includes(id)).length)),
+    el('p', { class: 'navGroup', text: 'Pier' }),
+    item('#/developers', ui.developers, 'developers'),
+  );
+}
+search.placeholder = ui.search;
+if (!inPier) {
+  document.getElementById('sidebarFoot').append(el('div', { class: 'pierCard' }, [
+    el('img', { src: root + 'icon-512.png', alt: '' }),
+    el('b', { text: ui.pierTitle }),
+    el('p', { text: ui.pierLine }),
+    el('a', { class: 'pill pill--big', href: data.pierDownload, text: ui.pierButton }),
+  ]));
+}
+
+// ---------- Виды ----------
+function topbar(title, back) {
+  const bar = el('div', { class: 'topbar' }, [
+    back ? el('button', { class: 'back', type: 'button', onclick: () => (history.length > 1 ? history.back() : (location.hash = '#/')) }, [
+      svg('<path d="M12.5 4.5 7 10l5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'), el('span', { text: back }),
+    ]) : '',
+    el('span', { class: 'topbar__title', text: title }),
+  ]);
+  return bar;
+}
+
+function row(app) {
+  return el('a', { class: 'row', href: `#/app/${app.slug}` }, [
+    el('img', { src: icon(app), alt: '', width: 64, height: 64, loading: 'lazy' }),
+    el('div', {}, [
+      el('div', { class: 'row__name', text: app.name }),
+      el('div', { class: 'row__line', text: describe(app) }),
+      el('div', { class: 'row__cat', text: app.categories.map(category).join(', ') }),
+    ]),
+    getButton(app),
+  ]);
+}
+
+function feature(app) {
+  const c = colors(app);
+  const card = el('div', { class: 'feature', role: 'link', tabindex: 0, 'aria-label': app.name,
+    onclick: () => { location.hash = `#/app/${app.slug}`; },
+    onkeydown: (e) => { if (e.key === 'Enter') location.hash = `#/app/${app.slug}`; } }, [
+    el('img', { class: 'feature__glow', src: icon(app), alt: '' }),
+    el('div', {}, [
+      el('div', { class: 'feature__label', text: ui.editorsChoice }),
+      el('p', { class: 'feature__name', text: app.name }),
+      el('p', { class: 'feature__line', text: describe(app) }),
+      el('div', { class: 'feature__row' }, [getButton(app), el('span', { class: 'feature__host', text: host(app) })]),
+    ]),
+    el('img', { class: 'feature__icon', src: icon(app), alt: '', width: 184, height: 184 }),
+  ]);
+  if (c) { card.style.setProperty('--c', c.c); card.style.setProperty('--on', c.on); }
+  return card;
+}
+
+function shelf(title, list) {
+  return [
+    el('div', { class: 'shelfHead' }, [el('h2', { text: title }), el('span', { text: plural(list.length, ui.appWords) })]),
+    el('div', { class: 'shelf' }, list.map(row)),
+  ];
+}
+
+function viewDiscover() {
+  const featured = apps.filter((a) => a.featured);
+  return [topbar(ui.discover), el('div', { class: 'page' }, [
+    el('h1', { class: 'pageTitle', text: ui.discover }),
+    featured.length ? el('div', { class: 'features' }, featured.slice(0, 2).map(feature)) : '',
+    ...shelf(ui.allApps, apps),
+  ])];
+}
+
+function viewCategory(id) {
+  const list = apps.filter((a) => a.categories.includes(id));
+  return [topbar(category(id)), el('div', { class: 'page' }, [
+    el('h1', { class: 'pageTitle', text: category(id) }),
+    ...(list.length ? shelf(ui.allApps, list) : [el('p', { class: 'empty', text: ui.nothingFound.replace('{q}', category(id)) })]),
+  ])];
+}
+
+function viewSearch(query) {
+  const q = query.toLocaleLowerCase(lang);
+  const list = apps.filter((a) => [a.name, describe(a), host(a), ...a.categories.map(category)].some((s) => s.toLocaleLowerCase(lang).includes(q)));
+  return [topbar(ui.search), el('div', { class: 'page' }, [
+    el('h1', { class: 'pageTitle', text: `“${query}”` }),
+    list.length ? el('div', { class: 'shelf' }, list.map(row)) : el('p', { class: 'empty', text: ui.nothingFound.replace('{q}', query) }),
+  ])];
+}
+
+function viewApp(app) {
+  const note = el('p', { class: 'note', hidden: true });
+  if (!installable) { note.textContent = ui.webOnly; note.hidden = false; }
+  const fact = (label, value, sub) => el('div', { class: 'fact' }, [
+    el('div', { class: 'fact__label', text: label }), el('div', { class: 'fact__value', text: value }), sub ? el('div', { class: 'fact__sub', text: sub }) : '',
+  ]);
+  const perms = app.permissions;
+  return [topbar(app.name, ui.discover), el('div', { class: 'page' }, [
+    el('div', { class: 'appHead' }, [
+      el('img', { class: 'appHead__icon', src: icon(app), alt: '', width: 140, height: 140 }),
+      el('div', {}, [
+        el('h1', { text: app.name }),
+        el('p', { class: 'appHead__line', text: describe(app) }),
+        el('div', { class: 'appHead__row' }, [getButton(app, { big: true, note }), el('a', { href: app.startURL, text: host(app) })]),
+        note,
+      ]),
+    ]),
+    el('div', { class: 'facts' }, [
+      fact(ui.category, category(app.categories[0]), app.categories.length > 1 ? app.categories.slice(1).map(category).join(', ') : ''),
+      fact(ui.access, perms.length ? plural(perms.length, ui.permissionWords) : ui.accessNone),
+      fact(ui.website, host(app)),
+      fact(ui.runsOn, ui.mac, 'macOS 14+'),
+    ]),
+    el('div', { class: 'appBody' }, [
+      el('section', {}, [
+        el('h2', { text: ui.about }),
+        el('p', { text: describe(app) }),
+        el('h2', { text: ui.permissions, style: 'margin-top: 28px' }),
+        el('p', { text: perms.length ? ui.withPermissions : ui.noPermissions }),
+        perms.length ? el('ul', { class: 'permList' }, perms.map((p) => el('li', { text: data.perms[p] || p }))) : '',
+      ]),
+      el('section', {}, [
+        el('h2', { text: ui.information }),
+        el('dl', { class: 'infoList' }, [
+          el('div', {}, [el('dt', { text: ui.website }), el('dd', {}, [el('a', { href: app.startURL, text: host(app) })])]),
+          el('div', {}, [el('dt', { text: ui.category }), el('dd', { text: app.categories.map(category).join(', ') })]),
+          el('div', {}, [el('dt', { text: ui.access }), el('dd', { text: perms.length ? perms.map((p) => data.perms[p] || p).join(', ') : ui.accessNone })]),
+          el('div', {}, [el('dt', { text: ui.manifest }), el('dd', {}, [el('a', { href: app.manifest, text: new URL(app.manifest).pathname })])]),
+        ]),
+      ]),
+    ]),
+  ])];
+}
+
+function viewDevelopers() {
+  const q = (s) => `<span class="s">"${s}"</span>`;
+  const sample = apps.find((a) => a.featured) || apps[0];
+  const code = el('pre', { class: 'code' });
+  code.innerHTML = `{\n  ${q('manifest')}: ${q(sample ? sample.manifest : 'https://example.com/manifest.webmanifest')},\n  ${q('categories')}: [${q(sample ? sample.categories[0] : 'other')}]\n}`;
+  return [topbar(ui.developers), el('div', { class: 'page' }, [
+    el('h1', { class: 'pageTitle', text: ui.devTitle }),
+    el('p', { class: 'devLead', text: ui.devLead }),
+    el('div', { class: 'devSteps' }, ui.devSteps.map(([title, line], i) => el('div', { class: 'devStep' }, [
+      el('b', {}, [el('i', { text: String(i + 1) }), title]), el('p', { text: line }),
+    ]))),
+    code,
+    el('a', { class: 'pill pill--big', href: data.catalogURL, text: ui.devLink, style: 'padding: 0 18px' }),
+  ])];
+}
+
+// ---------- Маршрут ----------
+let query = '';
+function route() {
+  const hash = location.hash || '#/';
+  let view, current = '';
+  let m;
+  if (query) { view = viewSearch(query); }
+  else if ((m = /^#\/app\/([\w-]+)$/.exec(hash)) && bySlug.has(m[1])) { view = viewApp(bySlug.get(m[1])); }
+  else if ((m = /^#\/category\/([\w-]+)$/.exec(hash))) { view = viewCategory(m[1]); current = `cat:${m[1]}`; }
+  else if (hash === '#/developers') { view = viewDevelopers(); current = 'developers'; }
+  else { view = viewDiscover(); current = 'discover'; }
+  renderNav(current);
+  content.replaceChildren(...view);
+  content.scrollTop = 0;
+  const bar = content.querySelector('.topbar');
+  const onScroll = () => bar && bar.classList.toggle('scrolled', content.scrollTop > 24);
+  content.onscroll = onScroll;
+  onScroll();
+}
+window.addEventListener('hashchange', () => { if (query) { query = ''; search.value = ''; } route(); });
+search.addEventListener('input', () => { query = search.value.trim(); route(); });
+search.addEventListener('keydown', (event) => { if (event.key === 'Escape') { search.value = ''; query = ''; route(); search.blur(); } });
+// ⌘F / Ctrl+F — в поиск. В Pier ⌘F сначала забирает системный поиск по странице:
+// отдаём его странице (setFindHandling).
+if (window.epwa && window.epwa.setFindHandling) Promise.resolve(window.epwa.setFindHandling(true)).catch(() => {});
+document.addEventListener('keydown', (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); search.focus(); search.select(); }
+});
+route();

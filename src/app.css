@@ -1,0 +1,241 @@
+/* Pier Store — приложение, а не сайт: боковая панель и вид, системный шрифт,
+   системный синий, светлая и тёмная тема по системе. Как Mac App Store по
+   устройству, но цвет витрине дают сами приложения: афиша избранного — в его
+   theme_color, со светом его иконки. В окне Pier панель и верх вида — тайтлбар
+   (светофоры слева, перетаскивание за пустое место). */
+
+:root {
+  color-scheme: light dark;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --bg: #ffffff;
+  --sidebar: #f0f0f2;
+  --sidebar-edge: rgba(0, 0, 0, 0.08);
+  --fg: #1d1d1f;
+  --fg-2: #6e6e73;
+  --fg-3: #8e8e93;
+  --hairline: rgba(0, 0, 0, 0.09);
+  --fill: rgba(118, 118, 128, 0.12);
+  --fill-2: rgba(118, 118, 128, 0.2);
+  --accent: #0071e3;
+  --accent-tint: rgba(0, 113, 227, 0.1);
+  --selection: rgba(0, 0, 0, 0.07);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 28px rgba(0, 0, 0, 0.08);
+  --icon-r: 22.37%;
+  --titlebar: max(var(--epwa-titlebar-height, 0px), 0px);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1e1e20;
+    --sidebar: #29292c;
+    --sidebar-edge: rgba(0, 0, 0, 0.5);
+    --fg: #f5f5f7;
+    --fg-2: #a1a1a6;
+    --fg-3: #7c7c80;
+    --hairline: rgba(255, 255, 255, 0.09);
+    --fill: rgba(118, 118, 128, 0.24);
+    --fill-2: rgba(118, 118, 128, 0.36);
+    --accent: #2997ff;
+    --accent-tint: rgba(41, 151, 255, 0.16);
+    --selection: rgba(255, 255, 255, 0.08);
+    --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 30px rgba(0, 0, 0, 0.35);
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
+body { font: 14px/1.43 var(--font); -webkit-font-smoothing: antialiased; overflow: hidden; }
+button, input { font: inherit; color: inherit; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+img { display: block; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; border-radius: 6px; }
+::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+
+/* ---------- Каркас ---------- */
+.shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); height: 100vh; }
+
+.sidebar {
+  --app-region: drag;
+  display: flex; flex-direction: column; min-height: 0;
+  padding: calc(var(--titlebar) + 12px) 10px 12px;
+  background: var(--sidebar);
+  border-right: 1px solid var(--sidebar-edge);
+  -webkit-user-select: none; user-select: none;
+}
+/* В окне Pier над поиском — светофоры: панель начинается под тайтлбаром. */
+html.in-pier .sidebar { padding-top: max(52px, calc(var(--titlebar) + 8px)); }
+.sidebar input, .sidebar a, .sidebar button { --app-region: no-drag; }
+
+.search {
+  display: flex; align-items: center; gap: 6px;
+  height: 30px; padding: 0 9px; margin: 0 2px 14px;
+  background: var(--fill); border-radius: 8px; color: var(--fg-3);
+}
+.search:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); }
+.search svg { width: 14px; height: 14px; flex: none; }
+.search input { flex: 1; min-width: 0; height: 100%; padding: 0; background: none; border: none; outline: none; color: var(--fg); font-size: 13px; }
+.search input::placeholder { color: var(--fg-3); }
+.search input::-webkit-search-cancel-button { cursor: pointer; }
+
+.sidebar__nav { display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
+.navGroup { margin: 14px 10px 4px; font-size: 11px; font-weight: 600; color: var(--fg-3); }
+.navItem {
+  display: flex; align-items: center; gap: 9px;
+  height: 30px; padding: 0 10px;
+  border-radius: 7px; color: var(--fg); font-size: 13.5px;
+}
+.navItem:hover { text-decoration: none; background: var(--selection); }
+.navItem[aria-current="page"] { background: var(--accent-tint); color: var(--accent); font-weight: 600; }
+.navItem svg { width: 17px; height: 17px; flex: none; color: var(--accent); }
+.navItem .count { margin-left: auto; color: var(--fg-3); font-size: 12px; font-weight: 400; }
+
+.sidebar__foot { margin-top: auto; }
+.pierCard { padding: 14px; border-radius: 12px; background: var(--bg); box-shadow: var(--card-shadow); }
+.pierCard img { width: 36px; height: 36px; border-radius: var(--icon-r); margin-bottom: 10px; }
+.pierCard b { display: block; font-size: 13px; }
+.pierCard p { margin: 2px 0 10px; color: var(--fg-2); font-size: 12px; line-height: 1.35; }
+
+.content { --app-region: no-drag; position: relative; overflow-y: auto; overscroll-behavior: contain; }
+.topbar {
+  --app-region: drag;
+  position: sticky; top: 0; z-index: 3;
+  display: flex; align-items: center; gap: 10px;
+  min-height: max(52px, var(--titlebar));
+  padding: 0 32px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: saturate(1.8) blur(20px); -webkit-backdrop-filter: saturate(1.8) blur(20px);
+  border-bottom: 1px solid transparent; transition: border-color 0.2s;
+}
+.topbar.scrolled { border-bottom-color: var(--hairline); }
+.topbar__title { font-size: 15px; font-weight: 600; opacity: 0; transition: opacity 0.2s; }
+.topbar.scrolled .topbar__title { opacity: 1; }
+.back { --app-region: no-drag; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px 0 6px; border: none; border-radius: 7px; background: none; color: var(--accent); font-size: 13.5px; cursor: pointer; }
+.back:hover { background: var(--selection); }
+.back svg { width: 16px; height: 16px; }
+
+.page { padding: 4px 32px 56px; max-width: 1180px; }
+.pageTitle { margin: 0 0 20px; font: 700 30px/1.15 var(--font-display); letter-spacing: -0.02em; }
+
+/* ---------- Кнопка «Получить» — пилюля, как в App Store ---------- */
+.pill {
+  --app-region: no-drag;
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  min-width: 76px; height: 28px; padding: 0 16px;
+  border: none; border-radius: 999px;
+  background: var(--fill); color: var(--accent);
+  font-size: 13px; font-weight: 700; letter-spacing: 0.01em;
+  cursor: pointer; transition: background 0.15s, transform 0.12s;
+}
+.pill:hover { background: var(--fill-2); }
+.pill:active { transform: scale(0.96); }
+.pill:disabled { cursor: progress; opacity: 0.75; }
+.pill--big { height: 32px; min-width: 96px; font-size: 14px; background: var(--accent); color: #fff; }
+.pill--big:hover { background: color-mix(in srgb, var(--accent) 88%, black); }
+.note { margin: 8px 0 0; font-size: 12.5px; color: var(--fg-2); }
+
+/* ---------- Афиша избранного ---------- */
+/* Цвет — theme_color приложения, свет — размытая копия его иконки: у каждого
+   приложения свой фон без придуманных нами картинок. */
+.feature {
+  --c: #2c2c2e; --on: #fff;
+  position: relative; isolation: isolate; overflow: hidden;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 32px;
+  min-height: 320px; padding: 40px 48px;
+  border-radius: 16px; background: var(--c); color: var(--on);
+  cursor: pointer;
+}
+.feature__glow { position: absolute; z-index: -1; right: -8%; top: 50%; width: 62%; aspect-ratio: 1; transform: translateY(-50%); filter: blur(80px) saturate(1.6); opacity: 0.6; pointer-events: none; transition: opacity 0.4s; }
+.feature:hover .feature__glow { opacity: 0.75; }
+.feature__label { font-size: 13px; font-weight: 600; opacity: 0.72; }
+.feature__name { margin: 6px 0 0; font: 700 clamp(36px, 5vw, 56px)/1.02 var(--font-display); letter-spacing: -0.03em; }
+.feature__line { margin: 10px 0 0; max-width: 34ch; font-size: 17px; line-height: 1.4; opacity: 0.82; }
+.feature__row { display: flex; align-items: center; gap: 14px; margin-top: 24px; }
+.feature__row .pill { background: var(--on); color: var(--c); }
+.feature__row .pill:hover { background: color-mix(in srgb, var(--on) 88%, var(--c)); }
+.feature__host { font-size: 13px; opacity: 0.7; }
+.feature__icon { width: clamp(120px, 15vw, 184px); height: auto; aspect-ratio: 1; border-radius: var(--icon-r); box-shadow: 0 24px 48px -16px rgba(0, 0, 0, 0.55); transition: transform 0.35s cubic-bezier(0.2, 0.9, 0.25, 1.2); }
+.feature:hover .feature__icon { transform: translateY(-4px) rotate(-2deg); }
+.features { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 16px; margin-bottom: 36px; }
+
+/* ---------- Полки ---------- */
+.shelfHead { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px; }
+.shelfHead h2 { margin: 0; font: 700 21px/1.2 var(--font-display); letter-spacing: -0.015em; }
+.shelfHead span { color: var(--fg-3); font-size: 13px; }
+.shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); column-gap: 28px; margin-bottom: 36px; }
+.row {
+  display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: 14px;
+  padding: 12px 0; border-bottom: 1px solid var(--hairline);
+  color: inherit; cursor: pointer;
+}
+.row:hover { text-decoration: none; }
+.row:hover .row__name { color: var(--accent); }
+.row img { width: 64px; height: 64px; border-radius: var(--icon-r); box-shadow: 0 0 0 0.5px var(--hairline), 0 2px 6px rgba(0, 0, 0, 0.12); }
+.row__name { font-size: 15px; font-weight: 600; transition: color 0.15s; }
+.row__line { color: var(--fg-2); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.row__cat { color: var(--fg-3); font-size: 12px; margin-top: 1px; }
+.empty { padding: 60px 0; color: var(--fg-2); font-size: 15px; text-align: center; }
+
+/* ---------- Страница приложения ---------- */
+.appHead { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 24px; align-items: center; margin: 8px 0 28px; }
+.appHead__icon { width: 140px; height: 140px; border-radius: var(--icon-r); box-shadow: 0 0 0 0.5px var(--hairline), 0 12px 30px -8px rgba(0, 0, 0, 0.35); }
+.appHead h1 { margin: 0; font: 700 32px/1.1 var(--font-display); letter-spacing: -0.025em; }
+.appHead__line { margin: 4px 0 0; color: var(--fg-2); font-size: 15px; }
+.appHead__row { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
+.appHead__row a { font-size: 13px; }
+
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0 0 32px; padding: 14px 0; border-block: 1px solid var(--hairline); }
+.fact { padding: 2px 16px; text-align: center; }
+.fact + .fact { border-left: 1px solid var(--hairline); }
+.fact__label { font-size: 11.5px; color: var(--fg-3); }
+.fact__value { margin-top: 3px; font: 600 17px/1.25 var(--font-display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fact__sub { font-size: 12px; color: var(--fg-2); }
+
+.appBody { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 40px; }
+.appBody h2 { margin: 0 0 10px; font: 700 19px/1.2 var(--font-display); letter-spacing: -0.01em; }
+.appBody p { margin: 0 0 12px; font-size: 14.5px; line-height: 1.55; }
+.permList { margin: 8px 0 0; padding: 0; list-style: none; }
+.permList li { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--hairline); }
+.permList li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+.infoList { margin: 0; }
+.infoList div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--hairline); font-size: 13.5px; }
+.infoList dt { color: var(--fg-2); flex: none; }
+.infoList dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0; }
+
+/* ---------- Разработчикам ---------- */
+.devLead { max-width: 60ch; margin: -8px 0 28px; color: var(--fg-2); font-size: 15px; line-height: 1.5; }
+.devSteps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 24px; }
+.devStep { padding: 18px; border-radius: 14px; background: var(--fill); }
+.devStep b { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.devStep b i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; font-style: normal; font-size: 12.5px; }
+.devStep p { margin: 8px 0 0; color: var(--fg-2); font-size: 13px; line-height: 1.45; }
+.code { margin: 0 0 16px; padding: 18px 20px; border-radius: 14px; background: #1c1c1e; color: #e5e5ea; font: 12.5px/1.7 ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow-x: auto; white-space: pre; }
+.code .s { color: #8bd4a1; } .code .k { color: #ff9f6b; }
+
+.noscript { padding: 40px; }
+
+/* ---------- Узкое окно ---------- */
+@media (max-width: 760px) {
+  body { overflow: auto; }
+  .shell { display: block; height: auto; }
+  .sidebar { position: sticky; top: 0; z-index: 4; padding: calc(var(--titlebar) + 10px) 12px 8px; border-right: none; border-bottom: 1px solid var(--sidebar-edge); }
+  .search { margin: 0 0 8px; }
+  .sidebar__nav { flex-direction: row; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+  .navGroup, .navItem .count, .sidebar__foot { display: none; }
+  .navItem { flex: none; }
+  .content { overflow: visible; }
+  .topbar { padding: 0 16px; min-height: 44px; }
+  .page { padding: 4px 16px 40px; }
+  .feature { grid-template-columns: 1fr; padding: 28px; min-height: 0; }
+  .feature__icon { order: -1; width: 96px; }
+  .features { grid-auto-flow: row; }
+  .appHead { grid-template-columns: 1fr; }
+  .appHead__icon { width: 104px; height: 104px; }
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; }
+  .fact:nth-child(3) { border-left: none; }
+  .appBody, .devSteps { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
