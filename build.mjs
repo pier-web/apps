@@ -34,7 +34,7 @@ const SELF_ORIGIN = 'https://apps.bythe.net';
 // ошибка: Pier его отбросит, а магазин показал бы обещание, которого нет.
 const KNOWN_PERMISSIONS = new Set([
   'files', 'network', 'bluetooth', 'usb', 'hid', 'serial', 'midi', 'notifications',
-  'camera', 'microphone', 'location', 'clipboard-read', 'screen',
+  'camera', 'microphone', 'location', 'clipboard-read', 'screen', 'printers', 'signature',
 ]);
 // Категории — из `categories` самого манифеста, по списку известных значений W3C
 // (https://github.com/w3c/manifest/wiki/Categories). Незнакомые пропускаем, нет

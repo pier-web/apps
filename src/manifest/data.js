@@ -27,12 +27,11 @@ export const PERMISSIONS = [
 
 /**
  * Разрешения, которые принимает сборка магазина — копия KNOWN_PERMISSIONS из
- * build.mjs. Отстаёт от Pier (нет printers и signature): магазин с ними
- * сборку не пройдёт, и редактор честно об этом говорит.
+ * build.mjs (Pier 0.8 добавил printers и signature — магазин их принимает).
  */
 export const STORE_PERMISSIONS = [
   'files', 'network', 'bluetooth', 'usb', 'hid', 'serial', 'midi', 'notifications',
-  'camera', 'microphone', 'location', 'clipboard-read', 'screen',
+  'camera', 'microphone', 'location', 'clipboard-read', 'screen', 'printers', 'signature',
 ];
 
 /** Категории W3C (https://github.com/w3c/manifest/wiki/Categories) — как CATEGORIES в build.mjs; подписи — из strings.mjs. */

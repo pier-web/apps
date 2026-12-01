@@ -59,6 +59,7 @@ export const STRINGS = {
       files: 'Files and folders', network: 'Direct network', bluetooth: 'Bluetooth', usb: 'USB devices', hid: 'HID devices',
       serial: 'Serial ports', midi: 'MIDI', notifications: 'Notifications', camera: 'Camera', microphone: 'Microphone',
       location: 'Location', 'clipboard-read': 'Clipboard', screen: 'Screen sharing',
+      printers: 'Printers', signature: 'Electronic signature',
     },
   },
   ru: {
@@ -116,6 +117,7 @@ export const STRINGS = {
       files: 'Файлы и папки', network: 'Прямая сеть', bluetooth: 'Bluetooth', usb: 'USB-устройства', hid: 'HID-устройства',
       serial: 'Последовательные порты', midi: 'MIDI', notifications: 'Уведомления', camera: 'Камера', microphone: 'Микрофон',
       location: 'Местоположение', 'clipboard-read': 'Буфер обмена', screen: 'Демонстрация экрана',
+      printers: 'Принтеры', signature: 'Электронная подпись',
     },
   },
 };
