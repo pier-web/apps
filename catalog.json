@@ -1,22 +1,10 @@
 {
-  "$comment": "Курируемый каталог Pier Store. Добавить приложение = добавить запись с адресом манифеста и отправить PR; сборка (build.mjs) сама берёт из манифеста имя, описание, иконку и разрешения и падает, если манифест не годится для установки в Pier.",
+  "$comment": "Pier Store: адреса манифестов. Имя, описание и переводы (translations), категории (categories), иконка и разрешения берутся из самого манифеста. featured — избранное витрины.",
+  "featured": [
+    "https://phono.bythe.net/manifest.webmanifest"
+  ],
   "apps": [
-    {
-      "manifest": "https://phono.bythe.net/manifest.webmanifest",
-      "categories": ["music"],
-      "featured": true,
-      "description": {
-        "en": "Playlists from your music cache.",
-        "ru": "Плейлисты из вашего кэша музыки."
-      }
-    },
-    {
-      "manifest": "https://web.mxapi.xyz/site.webmanifest",
-      "categories": ["communication", "productivity"],
-      "description": {
-        "en": "Mailboxes across your Postal domains.",
-        "ru": "Почтовые ящики всех ваших доменов Postal."
-      }
-    }
+    "https://phono.bythe.net/manifest.webmanifest",
+    "https://web.mxapi.xyz/site.webmanifest"
   ]
 }

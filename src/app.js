@@ -47,8 +47,14 @@ const ICONS = {
   games: '<path d="M6 7h8a3.5 3.5 0 0 1 3.4 4.4l-.6 2.3a1.8 1.8 0 0 1-3 .8L12 13H8l-1.8 1.5a1.8 1.8 0 0 1-3-.8l-.6-2.3A3.5 3.5 0 0 1 6 7Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>',
   other: '<rect x="3.5" y="3.5" width="5" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="11.5" y="3.5" width="5" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3.5" y="11.5" width="5" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="11.5" y="11.5" width="5" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/>',
 };
+// Категории W3C без своей картинки берут близкую.
+Object.assign(ICONS, {
+  social: ICONS.communication, photo: ICONS.media, business: ICONS.productivity, entertainment: ICONS.games,
+  kids: ICONS.games, personalization: ICONS.utilities, security: ICONS.utilities,
+});
 const icon = (app) => root + app.icon;
-const describe = (app) => app.description[lang] || app.description.en || '';
+const describe = (app) => app.description[lang] || app.description.default || '';
+const nameOf = (app) => app.names[lang] || app.name;
 const host = (app) => new URL(app.origin).host;
 const category = (id) => data.categories[id] || id;
 // Формы слов: en — [one, other, other]; ru — [один, два-четыре, пять].
@@ -101,14 +107,16 @@ function renderNav(current) {
   const nav = document.getElementById('nav');
   nav.replaceChildren(
     item('#/', ui.discover, 'discover'),
-    el('p', { class: 'navGroup', text: ui.categories }),
-    ...usedCategories.map((id) => item(`#/category/${id}`, category(id), `cat:${id}`, apps.filter((a) => a.categories.includes(id)).length)),
+    // Одна «Другое» на всех — не навигация: группа появится, когда у манифестов будут categories.
+    ...(usedCategories.some((id) => id !== 'other') ? [el('p', { class: 'navGroup', text: ui.categories })] : []),
+    ...usedCategories.filter((id) => id !== 'other' || usedCategories.length > 1).map((id) => item(`#/category/${id}`, category(id), `cat:${id}`, apps.filter((a) => a.categories.includes(id)).length)),
     el('p', { class: 'navGroup', text: 'Pier' }),
     item('#/developers', ui.developers, 'developers'),
   );
 }
 search.placeholder = ui.search;
-if (!inPier) {
+// Скачать есть что только на Mac: выпуска Pier для Windows и Linux пока нет.
+if (!inPier && document.documentElement.dataset.os === 'mac') {
   document.getElementById('sidebarFoot').append(el('div', { class: 'pierCard' }, [
     el('img', { src: root + 'icon-512.png', alt: '' }),
     el('b', { text: ui.pierTitle }),
@@ -132,7 +140,7 @@ function row(app) {
   return el('a', { class: 'row', href: `#/app/${app.slug}` }, [
     el('img', { src: icon(app), alt: '', width: 64, height: 64, loading: 'lazy' }),
     el('div', {}, [
-      el('div', { class: 'row__name', text: app.name }),
+      el('div', { class: 'row__name', text: nameOf(app) }),
       el('div', { class: 'row__line', text: describe(app) }),
       el('div', { class: 'row__cat', text: app.categories.map(category).join(', ') }),
     ]),
@@ -142,13 +150,13 @@ function row(app) {
 
 function feature(app) {
   const c = colors(app);
-  const card = el('div', { class: 'feature', role: 'link', tabindex: 0, 'aria-label': app.name,
+  const card = el('div', { class: 'feature', role: 'link', tabindex: 0, 'aria-label': nameOf(app),
     onclick: () => { location.hash = `#/app/${app.slug}`; },
     onkeydown: (e) => { if (e.key === 'Enter') location.hash = `#/app/${app.slug}`; } }, [
     el('img', { class: 'feature__glow', src: icon(app), alt: '' }),
     el('div', {}, [
       el('div', { class: 'feature__label', text: ui.editorsChoice }),
-      el('p', { class: 'feature__name', text: app.name }),
+      el('p', { class: 'feature__name', text: nameOf(app) }),
       el('p', { class: 'feature__line', text: describe(app) }),
       el('div', { class: 'feature__row' }, [getButton(app), el('span', { class: 'feature__host', text: host(app) })]),
     ]),
@@ -184,7 +192,7 @@ function viewCategory(id) {
 
 function viewSearch(query) {
   const q = query.toLocaleLowerCase(lang);
-  const list = apps.filter((a) => [a.name, describe(a), host(a), ...a.categories.map(category)].some((s) => s.toLocaleLowerCase(lang).includes(q)));
+  const list = apps.filter((a) => [nameOf(a), describe(a), host(a), ...a.categories.map(category)].some((s) => s.toLocaleLowerCase(lang).includes(q)));
   return [topbar(ui.search), el('div', { class: 'page' }, [
     el('h1', { class: 'pageTitle', text: `“${query}”` }),
     list.length ? el('div', { class: 'shelf' }, list.map(row)) : el('p', { class: 'empty', text: ui.nothingFound.replace('{q}', query) }),
@@ -198,11 +206,11 @@ function viewApp(app) {
     el('div', { class: 'fact__label', text: label }), el('div', { class: 'fact__value', text: value }), sub ? el('div', { class: 'fact__sub', text: sub }) : '',
   ]);
   const perms = app.permissions;
-  return [topbar(app.name, ui.discover), el('div', { class: 'page' }, [
+  return [topbar(nameOf(app), ui.discover), el('div', { class: 'page' }, [
     el('div', { class: 'appHead' }, [
       el('img', { class: 'appHead__icon', src: icon(app), alt: '', width: 140, height: 140 }),
       el('div', {}, [
-        el('h1', { text: app.name }),
+        el('h1', { text: nameOf(app) }),
         el('p', { class: 'appHead__line', text: describe(app) }),
         el('div', { class: 'appHead__row' }, [getButton(app, { big: true, note }), el('a', { href: app.startURL, text: host(app) })]),
         note,
@@ -236,17 +244,19 @@ function viewApp(app) {
 }
 
 function viewDevelopers() {
-  const q = (s) => `<span class="s">"${s}"</span>`;
-  const sample = apps.find((a) => a.featured) || apps[0];
-  const code = el('pre', { class: 'code' });
-  code.innerHTML = `{\n  ${q('manifest')}: ${q(sample ? sample.manifest : 'https://example.com/manifest.webmanifest')},\n  ${q('categories')}: [${q(sample ? sample.categories[0] : 'other')}]\n}`;
+  const q = (text) => `<span class="s">"${text}"</span>`;
+  const catalog = el('pre', { class: 'code' });
+  catalog.innerHTML = `{\n  ${q('apps')}: [\n${apps.map((a) => `    ${q(a.manifest)},`).join('\n')}\n    ${q('https://your.site/manifest.webmanifest')}\n  ]\n}`;
+  const manifest = el('pre', { class: 'code' });
+  manifest.innerHTML = `{\n  ${q('name')}: ${q('Notes')},\n  ${q('description')}: ${q('Notes that sync between your devices.')},\n  ${q('categories')}: [${q('productivity')}],\n  ${q('translations')}: {\n    ${q('ru')}: { ${q('name')}: ${q('Заметки')}, ${q('description')}: ${q('Заметки, которые синхронизируются между устройствами.')} }\n  }\n}`;
   return [topbar(ui.developers), el('div', { class: 'page' }, [
     el('h1', { class: 'pageTitle', text: ui.devTitle }),
     el('p', { class: 'devLead', text: ui.devLead }),
     el('div', { class: 'devSteps' }, ui.devSteps.map(([title, line], i) => el('div', { class: 'devStep' }, [
       el('b', {}, [el('i', { text: String(i + 1) }), title]), el('p', { text: line }),
     ]))),
-    code,
+    el('h2', { class: 'devCodeTitle', text: 'catalog.json' }), catalog,
+    el('h2', { class: 'devCodeTitle', text: 'manifest.webmanifest' }), manifest,
     el('a', { class: 'pill pill--big', href: data.catalogURL, text: ui.devLink, style: 'padding: 0 18px' }),
   ])];
 }

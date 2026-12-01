@@ -65,7 +65,10 @@ img { display: block; }
   -webkit-user-select: none; user-select: none;
 }
 /* В окне Pier над поиском — светофоры: панель начинается под тайтлбаром. */
-html.in-pier .sidebar { padding-top: max(52px, calc(var(--titlebar) + 8px)); }
+html.in-pier[data-os="mac"] .sidebar { padding-top: max(52px, calc(var(--titlebar) + 8px)); }
+/* Windows и Linux: кнопки окна Pier рисует справа поверх страницы — верхняя
+   полоса вида оставляет им место (всё, что правее titlebar-зоны). */
+html.in-pier:not([data-os="mac"]) .topbar { padding-right: calc(100vw - var(--epwa-titlebar-x, 0px) - var(--epwa-titlebar-width, 100vw) + 24px); min-height: max(48px, var(--titlebar)); }
 .sidebar input, .sidebar a, .sidebar button { --app-region: no-drag; }
 
 .search {
@@ -210,6 +213,7 @@ html.in-pier .sidebar { padding-top: max(52px, calc(var(--titlebar) + 8px)); }
 .devStep b { display: flex; align-items: center; gap: 10px; font-size: 14px; }
 .devStep b i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; font-style: normal; font-size: 12.5px; }
 .devStep p { margin: 8px 0 0; color: var(--fg-2); font-size: 13px; line-height: 1.45; }
+.devCodeTitle { margin: 24px 0 8px; font: 600 13px/1.3 ui-monospace, "SF Mono", Menlo, monospace; color: var(--fg-2); }
 .code { margin: 0 0 16px; padding: 18px 20px; border-radius: 14px; background: #1c1c1e; color: #e5e5ea; font: 12.5px/1.7 ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow-x: auto; white-space: pre; }
 .code .s { color: #8bd4a1; } .code .k { color: #ff9f6b; }
 
@@ -236,6 +240,99 @@ html.in-pier .sidebar { padding-top: max(52px, calc(var(--titlebar) + 8px)); }
   .fact:nth-child(3) { border-left: none; }
   .appBody, .devSteps { grid-template-columns: 1fr; }
 }
+/* =====================================================================
+   Windows 11 (Fluent): Segoe UI Variable, системный акцент, слой Mica у
+   панели, выбранный пункт — подсветка и акцентная полоска слева, кнопки
+   прямоугольные (радиус 4), основная — в акценте.
+   ===================================================================== */
+html[data-os="windows"] {
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --bg: #f9f9f9; --sidebar: #f3f3f3; --sidebar-edge: rgba(0, 0, 0, 0.06);
+  --fg: #1a1a1a; --fg-2: #5d5d5d; --fg-3: #8a8a8a;
+  --hairline: rgba(0, 0, 0, 0.07); --fill: rgba(0, 0, 0, 0.04); --fill-2: rgba(0, 0, 0, 0.07);
+  --accent: #005fb8; --accent-ink: #ffffff; --accent-tint: rgba(0, 0, 0, 0.04); --selection: rgba(0, 0, 0, 0.04);
+  --card: #ffffff; --card-edge: rgba(0, 0, 0, 0.06);
+}
+@media (prefers-color-scheme: dark) {
+  html[data-os="windows"] {
+    --bg: #272727; --sidebar: #202020; --sidebar-edge: rgba(0, 0, 0, 0.35);
+    --fg: #ffffff; --fg-2: #c5c5c5; --fg-3: #9a9a9a;
+    --hairline: rgba(255, 255, 255, 0.08); --fill: rgba(255, 255, 255, 0.06); --fill-2: rgba(255, 255, 255, 0.09);
+    --accent: #60cdff; --accent-ink: #000000; --accent-tint: rgba(255, 255, 255, 0.06); --selection: rgba(255, 255, 255, 0.06);
+    --card: #2b2b2b; --card-edge: rgba(0, 0, 0, 0.2);
+  }
+}
+html[data-os="windows"] body { font-size: 14px; }
+html[data-os="windows"] .sidebar { border-right: none; }
+html[data-os="windows"] .search { height: 32px; border-radius: 4px; background: var(--card); border: 1px solid var(--card-edge); border-bottom-color: color-mix(in srgb, var(--fg) 35%, transparent); }
+html[data-os="windows"] .search:focus-within { box-shadow: none; border-bottom: 2px solid var(--accent); }
+html[data-os="windows"] .navItem { position: relative; height: 36px; border-radius: 4px; font-size: 14px; }
+html[data-os="windows"] .navItem svg { color: var(--fg); }
+html[data-os="windows"] .navItem[aria-current="page"] { background: var(--selection); color: var(--fg); font-weight: 400; }
+html[data-os="windows"] .navItem[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; margin-top: -8px; border-radius: 2px; background: var(--accent); }
+html[data-os="windows"] .navGroup { font-size: 12px; font-weight: 600; color: var(--fg-2); }
+html[data-os="windows"] .content { background: var(--bg); border-top-left-radius: 8px; box-shadow: -1px 0 0 var(--sidebar-edge); }
+html[data-os="windows"] .pill { height: 32px; min-width: 80px; border-radius: 4px; background: var(--card); border: 1px solid var(--card-edge); border-bottom-color: color-mix(in srgb, var(--fg) 18%, transparent); color: var(--fg); font-weight: 400; font-size: 14px; letter-spacing: 0; }
+html[data-os="windows"] .pill:hover { background: color-mix(in srgb, var(--card) 92%, var(--fg)); }
+html[data-os="windows"] .pill--big, html[data-os="windows"] .row .pill { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 600; }
+html[data-os="windows"] .pill--big:hover, html[data-os="windows"] .row .pill:hover { background: color-mix(in srgb, var(--accent) 90%, var(--bg)); }
+html[data-os="windows"] .feature { border-radius: 8px; }
+html[data-os="windows"] .feature__row .pill { border: none; font-weight: 600; }
+html[data-os="windows"] .pageTitle { font-weight: 600; font-size: 28px; letter-spacing: 0; }
+html[data-os="windows"] .shelfHead h2, html[data-os="windows"] .appBody h2, html[data-os="windows"] .appHead h1, html[data-os="windows"] .feature__name { font-weight: 600; letter-spacing: 0; }
+html[data-os="windows"] .shelf { row-gap: 6px; }
+html[data-os="windows"] .row { padding: 12px 14px; border: 1px solid var(--card-edge); border-radius: 8px; background: var(--card); }
+html[data-os="windows"] .facts, html[data-os="windows"] .devStep, html[data-os="windows"] .pierCard { background: var(--card); border: 1px solid var(--card-edge); border-radius: 8px; box-shadow: none; }
+html[data-os="windows"] .facts { border-block: 1px solid var(--card-edge); }
+html[data-os="windows"] .back { border-radius: 4px; color: var(--fg); }
+html[data-os="windows"] .code { border-radius: 8px; }
+
+/* =====================================================================
+   Linux (GNOME, libadwaita): Adwaita Sans/Cantarell, синий #3584e4, боковая
+   панель — отдельный тон, выбор — серая подложка, кнопки с радиусом 6,
+   основная — «suggested-action», заголовки жирные (title-1 — 800).
+   ===================================================================== */
+html[data-os="linux"] {
+  --font: "Adwaita Sans", Cantarell, "Inter", "Noto Sans", "Ubuntu", system-ui, sans-serif;
+  --font-display: "Adwaita Sans", Cantarell, "Inter", "Noto Sans", "Ubuntu", system-ui, sans-serif;
+  --bg: #ffffff; --sidebar: #ebebed; --sidebar-edge: rgba(0, 0, 6, 0.07);
+  --fg: rgba(0, 0, 6, 0.8); --fg-2: rgba(0, 0, 6, 0.55); --fg-3: rgba(0, 0, 6, 0.42);
+  --hairline: rgba(0, 0, 6, 0.08); --fill: rgba(0, 0, 6, 0.08); --fill-2: rgba(0, 0, 6, 0.12);
+  --accent: #3584e4; --accent-text: #1c71d8; --accent-tint: rgba(0, 0, 6, 0.1); --selection: rgba(0, 0, 6, 0.06);
+}
+@media (prefers-color-scheme: dark) {
+  html[data-os="linux"] {
+    --bg: #1d1d20; --sidebar: #2e2e32; --sidebar-edge: rgba(0, 0, 6, 0.36);
+    --fg: #ffffff; --fg-2: rgba(255, 255, 255, 0.62); --fg-3: rgba(255, 255, 255, 0.45);
+    --hairline: rgba(255, 255, 255, 0.08); --fill: rgba(255, 255, 255, 0.1); --fill-2: rgba(255, 255, 255, 0.15);
+    --accent: #3584e4; --accent-text: #78aeed; --accent-tint: rgba(255, 255, 255, 0.1); --selection: rgba(255, 255, 255, 0.07);
+  }
+}
+html[data-os="linux"] a { color: var(--accent-text); }
+html[data-os="linux"] .search { border-radius: 6px; }
+html[data-os="linux"] .navItem { height: 38px; border-radius: 6px; font-size: 14.5px; }
+html[data-os="linux"] .navItem svg { color: var(--fg); opacity: 0.85; }
+html[data-os="linux"] .navItem[aria-current="page"] { background: var(--accent-tint); color: var(--fg); font-weight: 400; }
+html[data-os="linux"] .navGroup { font-size: 13px; font-weight: 700; color: var(--fg-2); }
+html[data-os="linux"] .pill { height: 34px; min-width: 84px; border-radius: 6px; color: var(--fg); font-weight: 700; font-size: 14px; letter-spacing: 0; }
+html[data-os="linux"] .pill--big, html[data-os="linux"] .row .pill { background: var(--accent); color: #fff; }
+html[data-os="linux"] .pill--big:hover, html[data-os="linux"] .row .pill:hover { background: color-mix(in srgb, var(--accent) 88%, white); }
+html[data-os="linux"] .feature { border-radius: 12px; }
+html[data-os="linux"] .feature__row .pill { border-radius: 999px; }
+html[data-os="linux"] .pageTitle { font-weight: 800; font-size: 28px; letter-spacing: -0.01em; }
+html[data-os="linux"] .shelfHead h2, html[data-os="linux"] .appBody h2, html[data-os="linux"] .appHead h1, html[data-os="linux"] .feature__name { font-weight: 800; letter-spacing: -0.01em; }
+html[data-os="linux"] .row { padding: 12px 14px; border: none; border-radius: 12px; background: color-mix(in srgb, var(--fg) 3%, var(--bg)); box-shadow: 0 0 0 1px var(--hairline); margin-bottom: 8px; }
+html[data-os="linux"] .facts, html[data-os="linux"] .devStep, html[data-os="linux"] .pierCard { border-radius: 12px; box-shadow: 0 0 0 1px var(--hairline); background: color-mix(in srgb, var(--fg) 3%, var(--bg)); }
+html[data-os="linux"] .back { border-radius: 6px; color: var(--fg); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* Поверх тем систем: кнопка на афише — всегда в цветах приложения, пункты панели
+   и строки каталога — текстом, а не цветом ссылки. */
+html[data-os] .feature__row .pill { background: var(--on); color: var(--c); border: none; }
+html[data-os] .feature__row .pill:hover { background: color-mix(in srgb, var(--on) 88%, var(--c)); }
+html[data-os] .navItem, html[data-os] .row { color: var(--fg); }
+html[data-os="linux"] .row:hover .row__name { color: var(--accent-text); }

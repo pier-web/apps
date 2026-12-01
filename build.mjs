@@ -31,10 +31,16 @@ const KNOWN_PERMISSIONS = new Set([
   'files', 'network', 'bluetooth', 'usb', 'hid', 'serial', 'midi', 'notifications',
   'camera', 'microphone', 'location', 'clipboard-read', 'screen',
 ]);
+// Категории — из `categories` самого манифеста, по списку известных значений W3C
+// (https://github.com/w3c/manifest/wiki/Categories). Незнакомые пропускаем, нет
+// ни одной — «other»: категория витрины не повод ломать сборку.
 const CATEGORIES = new Set([
-  'productivity', 'communication', 'music', 'media', 'developer', 'utilities',
-  'education', 'finance', 'games', 'other',
+  'books', 'business', 'education', 'entertainment', 'finance', 'fitness', 'food', 'games',
+  'government', 'health', 'kids', 'lifestyle', 'magazines', 'medical', 'music', 'navigation',
+  'news', 'personalization', 'photo', 'politics', 'productivity', 'security', 'shopping',
+  'social', 'sports', 'travel', 'utilities', 'weather',
 ]);
+const LANGS = ['en', 'ru'];
 
 class CatalogError extends Error {}
 
@@ -88,13 +94,19 @@ function slugOf(manifestURL, name) {
   return `${base || 'app'}-${tail}`;
 }
 
-function localized(value) {
-  if (value == null) return null;
-  if (typeof value === 'string') return { en: value, ru: value };
-  if (typeof value.en !== 'string' && typeof value.ru !== 'string') {
-    throw new CatalogError('description must be a string or {en, ru}');
+// Имя и описание на языках витрины: свои у манифеста — на его `lang`, переводы —
+// из `translations` (предложение W3C, Manifest Incubations: {"ru": {"name",
+// "description"}}). Чего нет — показываем как в манифесте.
+function localized(manifest, field) {
+  const base = typeof manifest[field] === 'string' ? manifest[field].trim() : '';
+  const own = String(manifest.lang || '').toLowerCase().split('-')[0];
+  const out = { default: base };
+  for (const lang of LANGS) {
+    const tr = manifest.translations?.[lang]?.[field];
+    if (typeof tr === 'string' && tr.trim()) out[lang] = tr.trim();
+    else if (own === lang && base) out[lang] = base;
   }
-  return { en: value.en ?? value.ru, ru: value.ru ?? value.en };
+  return out;
 }
 
 const run = promisify(execFile);
@@ -116,9 +128,9 @@ async function pierCheck(manifestURL) {
   }
 }
 
-async function loadApp(entry) {
-  if (!entry || typeof entry.manifest !== 'string') throw new CatalogError('entry without "manifest"');
-  const manifestURL = new URL(entry.manifest);
+async function loadApp(address, featured) {
+  if (typeof address !== 'string') throw new CatalogError('every entry of "apps" is a manifest address');
+  const manifestURL = new URL(address);
   checkTransport(manifestURL);
   const manifest = await (await fetchChecked(manifestURL, 'application/manifest+json, application/json')).json();
 
@@ -137,9 +149,9 @@ async function loadApp(entry) {
   const unknown = permissions.filter((p) => !KNOWN_PERMISSIONS.has(p));
   if (unknown.length) throw new CatalogError(`${manifestURL.href}: unknown permissions ${unknown.join(', ')}`);
 
-  const categories = entry.categories ?? ['other'];
-  const badCategory = categories.filter((c) => !CATEGORIES.has(c));
-  if (badCategory.length) throw new CatalogError(`${manifestURL.href}: unknown categories ${badCategory.join(', ')}`);
+  const known = (Array.isArray(manifest.categories) ? manifest.categories : [])
+    .map((c) => String(c).trim().toLowerCase()).filter((c) => CATEGORIES.has(c));
+  const categories = known.length ? [...new Set(known)] : ['other'];
 
   const icon = pickIcon(manifest.icons);
   if (!icon) throw new CatalogError(`${manifestURL.href}: no PNG icon with purpose "any"`);
@@ -163,17 +175,17 @@ async function loadApp(entry) {
   await pierCheck(manifestURL.href);
 
   const slug = slugOf(manifestURL.href, name);
-  const description = localized(entry.description) ?? localized(manifest.description) ?? { en: '', ru: '' };
   return {
     record: {
       slug,
       name,
+      names: localized(manifest, 'name'),
+      description: localized(manifest, 'description'),
       manifest: manifestURL.href,
       startURL: startURL.href,
       origin: manifestURL.origin,
-      description,
       categories,
-      featured: !!entry.featured,
+      featured,
       permissions,
       themeColor: manifest.theme_color || manifest.background_color || null,
       icon: `icons/${slug}.png`,
@@ -195,7 +207,7 @@ const escapeHTML = (text) => String(text).replace(/[&<>"']/g, (c) => (
 function renderPage(template, apps, lang) {
   const t = STRINGS[lang];
   const root = lang === 'en' ? '' : '../';
-  const noscript = `<ul class="noscript">${apps.map((a) => `<li><a href="${escapeHTML(a.startURL)}">${escapeHTML(a.name)}</a> — ${escapeHTML(a.description[lang] || a.description.en)}</li>`).join('')}</ul>`;
+  const noscript = `<ul class="noscript">${apps.map((a) => `<li><a href="${escapeHTML(a.startURL)}">${escapeHTML(a.names[lang] || a.name)}</a> — ${escapeHTML(a.description[lang] || a.description.default)}</li>`).join('')}</ul>`;
   const data = {
     lang, root, path: t.path, noscript,
     title: escapeHTML(t.title),
@@ -215,14 +227,20 @@ async function main() {
   const seen = new Set();
   const loaded = [];
   const failures = [];
-  for (const entry of catalog.apps || []) {
-    if (seen.has(entry.manifest)) { failures.push(`${entry.manifest}: listed twice`); continue; }
-    seen.add(entry.manifest);
-    process.stdout.write(`• ${entry.manifest}\n`);
+  // Каталог — только адреса манифестов; всё о приложении берётся из манифеста.
+  // Своё у витрины одно — какие приложения в избранном.
+  const featured = new Set(catalog.featured || []);
+  for (const address of featured) {
+    if (!(catalog.apps || []).includes(address)) failures.push(`${address}: featured but not in "apps"`);
+  }
+  for (const address of catalog.apps || []) {
+    if (seen.has(address)) { failures.push(`${address}: listed twice`); continue; }
+    seen.add(address);
+    process.stdout.write(`• ${address}\n`);
     try {
-      loaded.push(await loadApp(entry));
+      loaded.push(await loadApp(address, featured.has(address)));
     } catch (error) {
-      failures.push(error instanceof CatalogError ? error.message : `${entry.manifest}: ${error.message}`);
+      failures.push(error instanceof CatalogError ? error.message : `${address}: ${error.message}`);
     }
   }
   if (failures.length) {

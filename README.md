@@ -9,24 +9,28 @@
 
 ## Добавить приложение
 
-Добавьте запись в `catalog.json` и отправьте PR:
+Добавьте адрес манифеста в `apps` файла `catalog.json` и отправьте PR:
 
 ```json
 {
-  "manifest": "https://example.com/manifest.webmanifest",
-  "categories": ["productivity"],
-  "featured": false,
-  "description": { "en": "One line in English.", "ru": "Одна строка по-русски." }
+  "featured": ["https://phono.bythe.net/manifest.webmanifest"],
+  "apps": [
+    "https://phono.bythe.net/manifest.webmanifest",
+    "https://example.com/manifest.webmanifest"
+  ]
 }
 ```
 
-- `manifest` — обязательно. Имя, иконку, адрес и разрешения (`epwa.permissions`)
-  сборка берёт из самого манифеста.
-- `categories` — из `productivity`, `communication`, `music`, `media`, `developer`,
-  `utilities`, `education`, `finance`, `games`, `other`.
-- `description` — необязательно; без неё берётся `description` манифеста (на одном языке).
-- В манифесте нужны PNG-иконка с `purpose: "any"`, `start_url` и `scope` на том же
-  origin, что и манифест, и https. Скриншоты (`screenshots`) — по желанию, до шести.
+Всё о приложении магазин берёт из самого манифеста:
+
+- `name`, `description`. Перевод на русский — в `translations.ru` (предложение W3C,
+  Manifest Incubations): `"translations": {"ru": {"name": "…", "description": "…"}}`;
+- `categories` — известные значения W3C (`music`, `productivity`, `social`, `utilities`…,
+  https://github.com/w3c/manifest/wiki/Categories); без них — «Другое»;
+- иконка — PNG с `purpose: "any"`; `start_url` и `scope` — того же origin, что манифест, https;
+- разрешения — `epwa.permissions`; скриншоты — `screenshots`, до шести.
+
+Своё у каталога одно — `featured`, избранное витрины.
 
 ## Сборка
 
@@ -43,7 +47,8 @@ PIER_CHECK=/path/to/web-runtime node build.mjs   # то же + линтер Pier
 Интерфейс — приложение, а не сайт: боковая панель (поиск, обзор, категории,
 «Добавить приложение») и вид справа. Его рисует `src/app.js` из данных, которые
 сборка вшивает в страницу; оформление — `src/app.css`, тексты на английском и
-русском — `strings.mjs` (страницы `/` и `/ru/`; русская система открывает `/ru/`
+русском — `strings.mjs`. Тема — по системе: macOS, Windows 11 (Fluent) или GNOME
+(libadwaita); посмотреть чужую — `?os=windows|linux|mac` (страницы `/` и `/ru/`; русская система открывает `/ru/`
 сама). В окне Pier боковая панель и верх вида служат тайтлбаром.
 
 `src/pier-launch.js` — копия канонического `Web/pier-launch.js` из репозитория Pier.
