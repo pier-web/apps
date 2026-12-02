@@ -11,10 +11,9 @@
  */
 export const PIER_DOWNLOAD_URLS = {
   macos: 'https://github.com/roman-yerin/pier/releases/latest/download/Pier.dmg',
-  // Выпуска Pier для Windows ещё нет (установщик — 42u.12.1): пока null, сайт не
-  // должен предлагать Windows-посетителю несуществующий Pier-Setup.exe или .dmg.
-  // С первым выпуском — 'https://github.com/roman-yerin/pier/releases/latest/download/Pier-Setup.exe'.
-  windows: null,
+  // x64-установщик: на Windows 11 ARM он идёт под эмуляцией; родной ARM64 —
+  // Pier-Setup-arm64.exe в том же выпуске.
+  windows: 'https://github.com/roman-yerin/pier/releases/latest/download/Pier-Setup-x64.exe',
 };
 
 /**

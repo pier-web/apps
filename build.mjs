@@ -239,7 +239,11 @@ function renderPage(template, apps, lang) {
     title: escapeHTML(t.title),
     description: escapeHTML(t.description),
     storeData: JSON.stringify({ lang, root, ui: t.ui, categories: t.categories, perms: t.perms, apps,
-      pierDownload: 'https://github.com/roman-yerin/pier/releases/latest/download/Pier.dmg',
+      pierDownload: {
+        mac: 'https://github.com/roman-yerin/pier/releases/latest/download/Pier.dmg',
+        windows: 'https://github.com/roman-yerin/pier/releases/latest/download/Pier-Setup-x64.exe',
+        windowsArm: 'https://github.com/roman-yerin/pier/releases/latest/download/Pier-Setup-arm64.exe',
+      },
       catalogURL: 'https://github.com/pier-web/apps/blob/main/catalog.json' }).replace(/</g, '\\u003c'),
   };
   return template.replace(/\{\{(\w+)\}\}/g, (_, key) => {

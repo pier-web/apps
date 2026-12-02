@@ -115,13 +115,17 @@ function renderNav(current) {
   );
 }
 search.placeholder = ui.search;
-// Скачать есть что только на Mac: выпуска Pier для Windows и Linux пока нет.
-if (!inPier && document.documentElement.dataset.os === 'mac') {
+// Pier выпускается для Mac и Windows; для Linux выпуска пока нет — карточки там нет.
+const hostOS = document.documentElement.dataset.os;
+if (!inPier && (hostOS === 'mac' || hostOS === 'windows')) {
+  const windows = hostOS === 'windows';
   document.getElementById('sidebarFoot').append(el('div', { class: 'pierCard' }, [
     el('img', { src: root + 'icon-512.png', alt: '' }),
-    el('b', { text: ui.pierTitle }),
+    el('b', { text: windows ? ui.pierTitleWindows : ui.pierTitle }),
     el('p', { text: ui.pierLine }),
-    el('a', { class: 'pill pill--big', href: data.pierDownload, text: ui.pierButton }),
+    el('a', { class: 'pill pill--big', href: windows ? data.pierDownload.windows : data.pierDownload.mac, text: ui.pierButton }),
+    // x64-установщик работает и на ARM под эмуляцией; родной ARM64 — отдельной ссылкой.
+    windows ? el('a', { class: 'pierCard__alt', href: data.pierDownload.windowsArm, text: ui.pierArm }) : '',
   ]));
 }
 
@@ -220,7 +224,7 @@ function viewApp(app) {
       fact(ui.category, category(app.categories[0]), app.categories.length > 1 ? app.categories.slice(1).map(category).join(', ') : ''),
       fact(ui.access, perms.length ? plural(perms.length, ui.permissionWords) : ui.accessNone),
       fact(ui.website, host(app)),
-      fact(ui.runsOn, ui.mac, 'macOS 14+'),
+      fact(ui.runsOn, ui.runsOnValue, 'macOS 14+, Windows 10+'),
     ]),
     el('div', { class: 'appBody' }, [
       el('section', {}, [
