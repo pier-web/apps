@@ -1,0 +1,36 @@
+{
+  "id": "/media-server/",
+  "name": "Media Server",
+  "short_name": "Media Server",
+  "description": "Share your movies, music and photos with TVs, consoles and players on your home network. A DLNA/UPnP media server: pick folders, switch it on and press play on the TV. Seeking, subtitles, sections for video, music and photos; keeps serving with the window closed.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "/media-server/",
+  "scope": "/media-server/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay"],
+  "background_color": "#ffffff",
+  "theme_color": "#2f3494",
+  "categories": ["entertainment", "utilities"],
+  "icons": [
+    { "src": "/media-server/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/media-server/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/media-server/icon-1024.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" },
+    { "src": "/media-server/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "screenshots": [
+    { "src": "/media-server/screenshot-1.png", "sizes": "2200x1440", "type": "image/png", "form_factor": "wide", "label": "Switch it on: TVs on your network see your library and what is playing right now" },
+    { "src": "/media-server/screenshot-2.png", "sizes": "2200x1440", "type": "image/png", "form_factor": "wide", "label": "Share folders with movies, music and photos; changes are picked up automatically" },
+    { "src": "/media-server/screenshot-3.png", "sizes": "2200x1440", "type": "image/png", "form_factor": "wide", "label": "See which TVs and players connect, rename or block them, in dark mode" }
+  ],
+  "epwa": {
+    "permissions": ["network", "files", "notifications"]
+  },
+  "translations": {
+    "ru": {
+      "name": "Медиасервер",
+      "short_name": "Медиасервер",
+      "description": "Фильмы, музыка и фото на телевизорах, приставках и плеерах в домашней сети. Медиасервер DLNA/UPnP: выберите папки, включите — и смотрите на телевизоре. Перемотка, субтитры, разделы для видео, музыки и фото; работает и с закрытым окном."
+    }
+  }
+}

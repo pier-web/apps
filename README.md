@@ -194,6 +194,84 @@ node --test test/passwords.test.mjs
 `?demo=locked` — экран блокировки, `?view=generator|edit|help|settings`,
 `?select=<название>`, `?gen=chars|passphrase|pronounceable`, `?lang=en|ru`.
 
+## Свои приложения магазина: Media Server
+
+`src/media-server/` — Media Server / «Медиасервер» (https://apps.bythe.net/media-server/):
+медиасервер DLNA/UPnP. Пользователь выбирает папки с фильмами, музыкой и фото, включает
+сервер — и телевизоры, приставки и плееры (VLC, Kodi, BubbleUPnP…) в домашней сети видят
+его в списке источников. Работает только в Pier 0.9.3+ (групповой UDP-слушатель и
+`net.sendFile`); в браузере — объяснение и кнопки «Открыть в Pier» / «Скачать Pier», в
+старом Pier — просьба обновиться. Устроен как Calculator и Passwords: статика без
+сборщиков и зависимостей, `../app.css` и `../boot.js` (темы систем, `?os=`), метки `?v=`
+ставит сборка, `sw.js` — офлайн-запуск (сервер работает и без интернета, нужна только
+локальная сеть).
+
+Протокол — чистые модули без DOM (их же гоняют тесты в Node):
+
+- `ssdp.js` — SSDP: разбор M-SEARCH/NOTIFY, ответы на `ssdp:all`, `upnp:rootdevice`,
+  `uuid:…`, `MediaServer:1`, `ContentDirectory:1`, `ConnectionManager:1` (и младшие версии
+  типа), задержка в пределах MX (до 5 с), `NOTIFY ssdp:alive`/`ssdp:byebye`,
+  `CACHE-CONTROL: max-age=1800`, выбор своего адреса для LOCATION по подсети клиента.
+  Свой IP странице не виден, поэтому сервер шлёт в группу M-SEARCH со своим ST и узнаёт
+  адрес интерфейса из `remote.host` вернувшейся петлёй копии (и из `Host` HTTP-запросов).
+- `http.js` — HTTP/1.1 из потока байтов: заголовки, тело по Content-Length и chunked,
+  конвейер запросов, keep-alive, `Range` (в т. ч. суффиксный, 416 за концом файла),
+  лимиты заголовка и тела.
+- `xml.js` — описание устройства (с `dlna:X_DLNADOC` и строками Samsung), SCPD
+  ContentDirectory и ConnectionManager, разбор SOAP, ответы и `UPnPError`, DIDL-Lite
+  (`res@protocolInfo`, `size`, `dc:date`, субтитры `sec:CaptionInfoEx`), тело события GENA.
+- `mime.js` — расширение → видео/музыка/фото, MIME (для Samsung — `video/x-mkv`,
+  `video/x-avi`), `DLNA.ORG_PN` только там, где профиль однозначен (MP3, JPEG, PNG…),
+  `DLNA.ORG_OP=01` (перемотка по байтам), `DLNA.ORG_FLAGS` для потоков и фото.
+- `library.js` — виртуальное дерево: «Видео» (все ролики), «Музыка» («Все треки» и
+  альбомы по папкам), «Фото» («Все фото» и альбомы), «Папки» (общие папки как есть,
+  без папок без медиа). ID стабильны между запусками — хэш пути общей папки и пути
+  файла; запись в видах «по типу» — `<контейнер>$<хэш>`. Browse с StartingIndex/
+  RequestedCount и SortCriteria (`dc:title`, `dc:date`), Search по `upnp:class` и
+  `dc:title contains`, замена поддерева после изменений, SystemUpdateID.
+- `scan.js` — обход папки через `epwa.fs.list` по страницам (служебные папки, скрытые
+  файлы и бандлы пропускаются; до 200 000 файлов).
+- `server.js` — сам сервер поверх `epwa.net`: групповой слушатель
+  `listen({protocol:'udp', port:1900, interface:'lan', multicast:'239.255.255.250'})`,
+  TCP-слушатель в `lan` (порт 8200, занят — любой свободный), описания, SOAP
+  (Browse, Search, GetSearch/SortCapabilities, GetSystemUpdateID, X_GetFeatureList,
+  X_SetBookmark; GetProtocolInfo, GetCurrentConnectionIDs, GetCurrentConnectionInfo),
+  подписки GENA (SUBSCRIBE/продление/UNSUBSCRIBE, начальное событие и SystemUpdateID при
+  изменениях — только на адрес самого подписчика), отдача файлов: заголовки — `net.send`,
+  тело — `net.sendFile` кусками по 64 МБ (200/206, HEAD, `transferMode.dlna.org`,
+  `contentFeatures.dlna.org`, `CaptionInfo.sec`), ответы строго по порядку запросов
+  соединения, закрытие простаивающих keep-alive. Мост, часы и случайность передаются
+  объектом — тесты подставляют поддельный `epwa.net`.
+
+`app.js`, `app.css`, `index.html` — интерфейс: «Сервер» (кнопка-передатчик, имя —
+`friendlyName`, адрес, медиатека одной полосой, что сейчас играет), «Медиатека» (общие
+папки через `epwa.dialog.open({directories:true})`, пересканирование, слежение
+`epwa.fs.watch` за каждой папкой — до 256 — с пересканированием только изменённого
+поддерева, полный обход раз в час), «Устройства» (по User-Agent и SSDP: имя, адрес,
+сколько отдано; переименовать, заблокировать, забыть), «Журнал», «Настройки» (имя,
+порт, автозапуск, уведомления о новых устройствах с кнопкой «Заблокировать», язык,
+«работать после выхода и запускаться при входе» — `epwa.app.setBackgroundDelivery`).
+Закрытие окна сервер не останавливает (`setBackgroundMode(true)`); значок в строке меню
+(`setStatusItem`) пишет «Отдаёт N записей на M устройства» и умеет «Запустить/Остановить»
+и «Открыть». UUID, имя, папки и прочие настройки — `config.json` в личной папке
+приложения (`epwa.fs.appData`) и копия в `localStorage`. Разрешения манифеста —
+`network`, `files`, `notifications`; доступ к локальной сети Pier спрашивает сам при
+первом `listen` в `lan` (сервер включается после выбора первой папки, а не при первом
+открытии).
+
+Тесты (SSDP, HTTP и Range, SOAP и DIDL-Lite, MIME и DLNA, медиатека и её ID, сканер, и
+сквозной прогон с поддельным `epwa.net`: M-SEARCH → ответ на адрес клиента →
+описание → Browse → GET с Range, два клиента, конвейер, GENA, блокировка):
+
+```bash
+node --test test/media-server.test.mjs
+```
+
+`?demo` — выдуманные медиатека, устройства и журнал, без сети (для скриншотов),
+`?demo=off` — сервер выключен, `?view=library|devices|activity|settings`, `?scan=1` —
+папка в процессе сканирования, `?demo&state=browser|update` — экраны «нужен Pier» и
+«обновите Pier», `?lang=en|ru`.
+
 `src/pier-launch.js` — копия канонического `Web/pier-launch.js` из репозитория Pier.
 Обновлять копированием.
 

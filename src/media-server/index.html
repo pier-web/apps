@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Media Server</title>
+<meta name="description" content="Share your movies, music and photos with TVs, consoles and players on your home network. A DLNA/UPnP media server that runs in Pier: pick folders, switch it on, press play on the TV.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Media Server">
+<meta property="og:description" content="Your movies, music and photos on every TV in the house. DLNA/UPnP, no setup.">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1e1e20" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://apps.bythe.net/media-server/">
+<!-- Токены и темы macOS / Windows 11 / GNOME — общие с магазином (../app.css);
+     ../boot.js до отрисовки ставит data-os и метку «внутри Pier». -->
+<link rel="stylesheet" href="../app.css">
+<link rel="stylesheet" href="app.css">
+<script src="../boot.js"></script>
+</head>
+<body>
+<div class="loading" id="loading" aria-hidden="true"></div>
+
+<!-- Без Pier (или со старым Pier) сервер работать не может: объяснение вместо интерфейса. -->
+<section class="gate" id="gate" hidden></section>
+
+<div class="shell" id="shell" hidden>
+  <aside class="side" id="side" aria-label="Sections"></aside>
+  <main class="main" id="main">
+    <header class="main__bar" id="main-bar"></header>
+    <div class="main__body" id="main-body"></div>
+  </main>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<noscript><p class="noscript">Media Server needs JavaScript.</p></noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

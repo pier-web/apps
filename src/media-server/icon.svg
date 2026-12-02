@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Передатчик: светлый диск с кнопкой «play» и янтарные волны в обе стороны —
+       та же картина, что у кнопки питания в приложении, пока сервер включён. -->
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#4a50c8"/>
+      <stop offset="0.55" stop-color="#2f3494"/>
+      <stop offset="1" stop-color="#1b1e5e"/>
+    </linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffc56b"/>
+      <stop offset="1" stop-color="#e48a1c"/>
+    </linearGradient>
+    <radialGradient id="disc" cx="0.5" cy="0.38" r="0.62">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e6e4f4"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffb347" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#ffb347" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="lift" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#0a0b2a" flood-opacity="0.5"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#night)"/>
+  <circle cx="512" cy="512" r="330" fill="url(#glow)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="#ffffff" stroke-opacity="0.1" stroke-width="3"/>
+  <g fill="none" stroke="url(#amber)" stroke-linecap="round" filter="url(#lift)">
+    <path d="M659.1 379.5A198 198 0 0 1 659.1 644.5" stroke-width="44"/>
+    <path d="M364.9 379.5A198 198 0 0 0 364.9 644.5" stroke-width="44"/>
+    <path d="M740.5 333.5A290 290 0 0 1 740.5 690.5" stroke-width="40" stroke-opacity="0.75"/>
+    <path d="M283.5 333.5A290 290 0 0 0 283.5 690.5" stroke-width="40" stroke-opacity="0.75"/>
+  </g>
+  <g filter="url(#lift)">
+    <circle cx="512" cy="512" r="124" fill="url(#disc)"/>
+    <path d="M478 446c0-10 11-16 20-11l100 66c8 5 8 17 0 22l-100 66c-9 5-20-1-20-11z" fill="#2f3494"/>
+  </g>
+</svg>
