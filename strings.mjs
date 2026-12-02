@@ -6,8 +6,8 @@
 export const STRINGS = {
   en: {
     path: '',
-    title: 'Pier Store — desktop apps for Mac, made from websites',
-    description: 'A catalog of websites that Pier installs as Mac apps: their own window, a Dock icon and only the permissions you allow.',
+    title: 'Pier Store — desktop apps for Mac and Windows, made from websites',
+    description: 'A catalog of websites that Pier installs as desktop apps on Mac and Windows: their own window, an icon in the Dock or taskbar and only the permissions you allow.',
     ui: {
       search: 'Search',
       discover: 'Discover',
@@ -19,7 +19,7 @@ export const STRINGS = {
       open: 'Open',
       launching: 'Confirm in Pier',
       missing: 'Pier didn’t answer. Install Pier, then press Get again.',
-      webOnly: 'Pier runs on Mac. Here the app opens as a website.',
+      webOnly: 'Pier runs on Mac and Windows. Here the app opens as a website.',
       nothingFound: 'Nothing found for “{q}”',
       category: 'Category',
       access: 'Access',
@@ -67,8 +67,8 @@ export const STRINGS = {
   },
   ru: {
     path: 'ru/',
-    title: 'Pier Store — настольные приложения для Mac из сайтов',
-    description: 'Каталог сайтов, которые Pier ставит как приложения для Mac: своё окно, иконка в Dock и только те разрешения, что вы дали.',
+    title: 'Pier Store — настольные приложения для Mac и Windows из сайтов',
+    description: 'Каталог сайтов, которые Pier ставит как настольные приложения на Mac и Windows: своё окно, иконка в Dock или на панели задач и только те разрешения, что вы дали.',
     ui: {
       search: 'Поиск',
       discover: 'Обзор',
@@ -80,7 +80,7 @@ export const STRINGS = {
       open: 'Открыть',
       launching: 'Подтвердите в Pier',
       missing: 'Pier не ответил. Установите Pier и снова нажмите «Получить».',
-      webOnly: 'Pier работает на Mac. Здесь приложение откроется как сайт.',
+      webOnly: 'Pier работает на Mac и Windows. Здесь приложение откроется как сайт.',
       nothingFound: 'По запросу «{q}» ничего нет',
       category: 'Категория',
       access: 'Доступ',
