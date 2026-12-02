@@ -1,6 +1,6 @@
 # Pier Store — apps.bythe.net
 
-Каталог приложений для [Pier](https://github.com/roman-yerin/pier). Pier ставит магазин
+Каталог приложений для [Pier](https://github.com/pier-web/pier). Pier ставит магазин
 сам при первом запуске; в браузере это обычный сайт.
 
 Приложения в магазине — обычные сайты с web app manifest. Кнопка «Получить» открывает
