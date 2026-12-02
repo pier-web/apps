@@ -241,8 +241,8 @@ function renderPage(template, apps, lang) {
     storeData: JSON.stringify({ lang, root, ui: t.ui, categories: t.categories, perms: t.perms, apps,
       pierDownload: {
         mac: 'https://github.com/pier-web/pier/releases/latest/download/Pier.dmg',
-        windows: 'https://github.com/pier-web/pier/releases/download/v0.8.1/Pier-Setup-x64.exe',
-        windowsArm: 'https://github.com/pier-web/pier/releases/download/v0.8.1/Pier-Setup-arm64.exe',
+        windows: 'https://github.com/pier-web/pier/releases/latest/download/Pier-Setup-x64.exe',
+        windowsArm: 'https://github.com/pier-web/pier/releases/latest/download/Pier-Setup-arm64.exe',
       },
       catalogURL: 'https://github.com/pier-web/apps/blob/main/catalog.json' }).replace(/</g, '\\u003c'),
   };
