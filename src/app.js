@@ -173,6 +173,51 @@ function feature(app) {
   return card;
 }
 
+// Несколько приложений в featured — карусель: по карточке на всю ширину, листание
+// свайпом/колесом (scroll-snap), стрелками, точками и клавишами ←/→; сама листается
+// раз в 7 с, но стоит, пока на неё навели мышь или фокус, и при reduced motion.
+function carousel(list) {
+  const track = el('div', { class: 'carousel__track' }, list.map(feature));
+  const dots = list.map((app, i) => el('button', {
+    class: 'carousel__dot', type: 'button', 'aria-label': nameOf(app),
+    onclick: () => go(i),
+  }));
+  let index = 0;
+  const go = (i) => {
+    index = (i + list.length) % list.length;
+    track.scrollTo({ left: index * track.clientWidth, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
+  const sync = () => {
+    index = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+    dots.forEach((d, i) => d.setAttribute('aria-current', i === index ? 'true' : 'false'));
+  };
+  track.addEventListener('scroll', () => requestAnimationFrame(sync), { passive: true });
+  const arrow = (dir, label, path) => el('button', {
+    class: `carousel__arrow carousel__arrow--${dir < 0 ? 'prev' : 'next'}`, type: 'button', 'aria-label': label,
+    onclick: () => go(index + dir),
+  }, [svg(path)]);
+  const root = el('section', { class: 'carousel', 'aria-roledescription': 'carousel', 'aria-label': ui.editorsChoice,
+    onkeydown: (e) => {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); go(index - 1); }
+      if (e.key === 'ArrowRight') { e.preventDefault(); go(index + 1); }
+    } }, [
+    track,
+    arrow(-1, '←', '<path d="M12.5 4.5 7 10l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),
+    arrow(1, '→', '<path d="M7.5 4.5 13 10l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),
+    el('div', { class: 'carousel__dots' }, dots),
+  ]);
+  let paused = false;
+  for (const [ev, v] of [['mouseenter', true], ['mouseleave', false], ['focusin', true], ['focusout', false]]) {
+    root.addEventListener(ev, () => { paused = v; });
+  }
+  const timer = setInterval(() => {
+    if (!root.isConnected) { clearInterval(timer); return; }
+    if (!paused && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches) go(index + 1);
+  }, 7000);
+  requestAnimationFrame(sync);
+  return root;
+}
+
 function shelf(title, list) {
   return [
     el('div', { class: 'shelfHead' }, [el('h2', { text: title }), el('span', { text: plural(list.length, ui.appWords) })]),
@@ -184,7 +229,7 @@ function viewDiscover() {
   const featured = apps.filter((a) => a.featured);
   return [topbar(ui.discover), el('div', { class: 'page' }, [
     el('h1', { class: 'pageTitle', text: ui.discover }),
-    featured.length ? el('div', { class: 'features' }, featured.slice(0, 2).map(feature)) : '',
+    featured.length > 1 ? carousel(featured) : featured.length ? el('div', { class: 'features' }, featured.map(feature)) : '',
     ...shelf(ui.allApps, apps),
   ])];
 }
