@@ -99,6 +99,8 @@ html.in-pier:not([data-os="mac"]) .topbar { padding-right: calc(100vw - var(--ep
 .pierCard img { width: 36px; height: 36px; border-radius: var(--icon-r); margin-bottom: 10px; }
 .pierCard b { display: block; font-size: 13px; }
 .pierCard p { margin: 2px 0 10px; color: var(--fg-2); font-size: 12px; line-height: 1.35; }
+.shots { display: flex; gap: 14px; overflow-x: auto; margin: 28px 0 20px; padding-bottom: 8px; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
+.shots img { flex: none; height: min(340px, 42vw); width: auto; border-radius: 10px; box-shadow: 0 0 0 1px var(--hairline, rgba(0,0,0,.08)); scroll-snap-align: start; background: var(--card, #fff); }
 .pierCard__alt { display: block; margin-top: 8px; font-size: 12px; color: var(--fg-2); }
 
 .content { --app-region: no-drag; position: relative; overflow-y: auto; overscroll-behavior: contain; }

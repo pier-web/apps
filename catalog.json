@@ -6,6 +6,7 @@
   "apps": [
     "https://phono.bythe.net/manifest.webmanifest",
     "https://web.mxapi.xyz/site.webmanifest",
-    "https://apps.bythe.net/manifest/manifest.webmanifest"
+    "https://apps.bythe.net/manifest/manifest.webmanifest",
+    "https://liquidators.pages.dev/manifest.webmanifest"
   ]
 }

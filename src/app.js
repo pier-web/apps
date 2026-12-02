@@ -38,20 +38,23 @@ const ICONS = {
   developers: '<path d="m7 6-4 4 4 4M13 6l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
   music: '<path d="M8 15.5V5l8-1.8v10.3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="6" cy="15.5" r="2" fill="currentColor"/><circle cx="14" cy="13.5" r="2" fill="currentColor"/>',
   communication: '<path d="M4 5.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-3.5 3v-3H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
-  productivity: '<rect x="3" y="6" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7.5 6V4.5h5V6" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+  productivity: '<rect x="3" y="3" width="14" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m6.5 10 2.3 2.3L13.5 7.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  business: '<rect x="3" y="6" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7.5 6V4.5h5V6" fill="none" stroke="currentColor" stroke-width="1.6"/>',
   media: '<rect x="3" y="4.5" width="14" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7.5" cy="8.5" r="1.4" fill="currentColor"/><path d="m4 14 4-3.5 3 2.5 2-1.5 3 2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
-  developer: '<path d="m7 6-4 4 4 4M13 6l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+  developer: '<rect x="2.5" y="4" width="15" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m6 8.5 2 1.7-2 1.8M10 12.5h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
   utilities: '<path d="M12.5 3.5a3.5 3.5 0 0 0-3.3 4.7L4 13.4 6.6 16l5.2-5.2a3.5 3.5 0 0 0 4.7-3.3l-2 2-2.3-.4-.4-2.3 2-2Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>',
   education: '<path d="m2.5 7.5 7.5-3.5 7.5 3.5-7.5 3.5-7.5-3.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M5.5 9v4c1.3 1.3 2.8 2 4.5 2s3.2-.7 4.5-2V9" fill="none" stroke="currentColor" stroke-width="1.6"/>',
   finance: '<rect x="2.5" y="5" width="15" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2.5 8.5h15" stroke="currentColor" stroke-width="1.6"/>',
   games: '<path d="M6 7h8a3.5 3.5 0 0 1 3.4 4.4l-.6 2.3a1.8 1.8 0 0 1-3 .8L12 13H8l-1.8 1.5a1.8 1.8 0 0 1-3-.8l-.6-2.3A3.5 3.5 0 0 1 6 7Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>',
+  entertainment: '<path d="M3 6.5a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v2a1.5 1.5 0 0 0 0 3v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-2a1.5 1.5 0 0 0 0-3v-2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 5.5v9" stroke="currentColor" stroke-width="1.4" stroke-dasharray="1.5 1.5"/>',
+  social: '<circle cx="7.5" cy="7" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="13.5" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3 16c.6-2.6 2.3-4 4.5-4s3.9 1.4 4.5 4M12.5 12.2c2-.4 3.8.8 4.5 3.3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  photo: '<path d="M3 7.5a1.5 1.5 0 0 1 1.5-1.5h2l1.2-1.8h4.6L13.5 6h2A1.5 1.5 0 0 1 17 7.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5v-7Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="10" cy="10.8" r="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+  security: '<path d="M10 2.8 16 5v4.5c0 3.7-2.5 6.4-6 7.7-3.5-1.3-6-4-6-7.7V5l6-2.2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
+  kids: '<ellipse cx="10" cy="7.5" rx="4.5" ry="5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 12.5 9 14h2l-1-1.5Zm0 1.5c0 1.5-1.5 2-1.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  personalization: '<path d="M4 6h12M4 14h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7.5" cy="6" r="1.8" fill="currentColor"/><circle cx="12.5" cy="14" r="1.8" fill="currentColor"/>',
   other: '<rect x="3.5" y="3.5" width="5" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="11.5" y="3.5" width="5" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3.5" y="11.5" width="5" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="11.5" y="11.5" width="5" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/>',
 };
-// Категории W3C без своей картинки берут близкую.
-Object.assign(ICONS, {
-  social: ICONS.communication, photo: ICONS.media, business: ICONS.productivity, entertainment: ICONS.games,
-  kids: ICONS.games, personalization: ICONS.utilities, security: ICONS.utilities,
-});
+// У каждой категории своя картинка: рядом в боковой панели две одинаковые читаются как ошибка.
 const icon = (app) => root + app.icon;
 const describe = (app) => app.description[lang] || app.description.default || '';
 const nameOf = (app) => app.names[lang] || app.name;
@@ -226,6 +229,9 @@ function viewApp(app) {
       fact(ui.website, host(app)),
       fact(ui.runsOn, ui.runsOnValue, 'macOS 14+, Windows 10+'),
     ]),
+    // Скриншоты сборка уже скачала в shots/; подпись манифеста — в alt, не под картинкой.
+    app.screenshots?.length ? el('div', { class: 'shots' }, app.screenshots.map((shot) =>
+      el('img', { src: root + shot.src, alt: shot.label || '', loading: 'lazy' }))) : '',
     el('div', { class: 'appBody' }, [
       el('section', {}, [
         el('h2', { text: ui.about }),
