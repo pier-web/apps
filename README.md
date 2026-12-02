@@ -107,7 +107,7 @@ JSON манифеста, проверки как у `web-runtime check` и пр�
 Тесты движка (без браузера):
 
 ```bash
-node --test test/
+node --test test/calculator.test.mjs
 ```
 
 `?demo` — лента с примерами и без сохранения (для скриншотов), `?lang=en|ru`,
