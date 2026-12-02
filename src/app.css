@@ -164,6 +164,19 @@ html.in-pier:not([data-os="mac"]) .topbar { padding-right: calc(100vw - var(--ep
 .feature__icon { width: clamp(120px, 15vw, 184px); height: auto; aspect-ratio: 1; border-radius: var(--icon-r); box-shadow: 0 24px 48px -16px rgba(0, 0, 0, 0.55); transition: transform 0.35s cubic-bezier(0.2, 0.9, 0.25, 1.2); }
 .feature:hover .feature__icon { transform: translateY(-4px) rotate(-2deg); }
 .features { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 16px; margin-bottom: 36px; }
+.carousel { position: relative; margin-bottom: 36px; }
+.carousel__track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+.carousel__track::-webkit-scrollbar { display: none; }
+.carousel__track > .feature { flex: 0 0 100%; scroll-snap-align: start; }
+.carousel__arrow { position: absolute; top: 50%; translate: 0 -50%; width: 36px; height: 36px; display: grid; place-items: center; border: none; border-radius: 50%; background: color-mix(in srgb, #000 35%, transparent); color: #fff; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); cursor: pointer; opacity: 0; transition: opacity 0.2s; }
+.carousel__arrow svg { width: 18px; height: 18px; }
+.carousel__arrow--prev { left: 12px; }
+.carousel__arrow--next { right: 12px; }
+.carousel:hover .carousel__arrow, .carousel__arrow:focus-visible { opacity: 1; }
+.carousel__dots { display: flex; justify-content: center; gap: 8px; margin-top: 12px; }
+.carousel__dot { width: 7px; height: 7px; padding: 0; border: none; border-radius: 50%; background: var(--fg-3, color-mix(in srgb, var(--fg) 25%, transparent)); cursor: pointer; transition: width 0.25s, background 0.25s; }
+.carousel__dot[aria-current="true"] { width: 20px; border-radius: 4px; background: var(--accent, #0071e3); }
+@media (hover: none) { .carousel__arrow { display: none; } }
 
 /* ---------- Полки ---------- */
 .shelfHead { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px; }
