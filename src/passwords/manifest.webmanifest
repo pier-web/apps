@@ -1,0 +1,36 @@
+{
+  "id": "/passwords/",
+  "name": "Passwords",
+  "short_name": "Passwords",
+  "description": "A password manager that keeps everything encrypted on your device. Unlock with a master password, Touch ID, Windows Hello or a FIDO2 security key; one-time codes, a password generator, import from browsers and other managers. No accounts, no servers.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "/passwords/",
+  "scope": "/passwords/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay"],
+  "background_color": "#ffffff",
+  "theme_color": "#1f2a44",
+  "categories": ["security", "utilities", "productivity"],
+  "icons": [
+    { "src": "/passwords/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/passwords/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/passwords/icon-1024.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" },
+    { "src": "/passwords/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "screenshots": [
+    { "src": "/passwords/screenshot-1.png", "sizes": "2200x1440", "type": "image/png", "form_factor": "wide", "label": "Your logins with one-time codes, strength and reuse checks" },
+    { "src": "/passwords/screenshot-2.png", "sizes": "2200x1440", "type": "image/png", "form_factor": "wide", "label": "Generate random passwords, passphrases or pronounceable ones, with honest entropy" },
+    { "src": "/passwords/screenshot-3.png", "sizes": "2200x1440", "type": "image/png", "form_factor": "wide", "label": "Unlock with Touch ID, a security key or the master password, in dark mode" }
+  ],
+  "epwa": {
+    "permissions": ["keys"]
+  },
+  "translations": {
+    "ru": {
+      "name": "Пароли",
+      "short_name": "Пароли",
+      "description": "Менеджер паролей, где всё зашифровано на вашем устройстве. Вход мастер-паролем, Touch ID, Windows Hello или аппаратным ключом FIDO2; одноразовые коды, генератор паролей, импорт из браузеров и других менеджеров. Без учётных записей и серверов."
+    }
+  }
+}

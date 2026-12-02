@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Passwords</title>
+<meta name="description" content="A password manager that keeps everything encrypted on your device: master password, Touch ID or Windows Hello, FIDO2 security keys, one-time codes, a password generator. No accounts, no servers.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Passwords">
+<meta property="og:description" content="Your passwords, encrypted on your device. Unlock with a master password, Touch ID or a security key.">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1e1e20" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://apps.bythe.net/passwords/">
+<!-- Токены и темы macOS / Windows 11 / GNOME — общие с магазином (../app.css);
+     ../boot.js до отрисовки ставит data-os и метку «внутри Pier». -->
+<link rel="stylesheet" href="../app.css">
+<link rel="stylesheet" href="app.css">
+<script src="../boot.js"></script>
+</head>
+<body>
+<div class="loading" id="loading" aria-hidden="true"></div>
+
+<!-- Создание хранилища и экран блокировки: до разблокировки в DOM нет ни одной записи. -->
+<section class="gate" id="gate" hidden></section>
+
+<div class="shell" id="shell" hidden>
+  <aside class="side" id="side" aria-label="Filters"></aside>
+  <section class="list" id="list" aria-label="Items">
+    <header class="list__bar" id="list-bar"></header>
+    <ul class="list__items" id="items" role="listbox"></ul>
+    <div class="list__empty" id="items-empty" hidden></div>
+  </section>
+  <main class="detail" id="detail"></main>
+</div>
+
+<dialog class="sheet" id="generator"></dialog>
+<dialog class="sheet sheet--wide" id="settings"></dialog>
+<dialog class="sheet sheet--wide" id="help"></dialog>
+<dialog class="sheet" id="ask"></dialog>
+<input type="file" id="file-input" accept=".csv,.json,.pwvault,text/csv,application/json" hidden>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<noscript><p class="noscript">Passwords needs JavaScript.</p></noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

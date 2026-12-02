@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Латунный ключ на тёмно-синем: кольцо, стержень и бородка с двумя зубцами.
+       Тот же ключ — на экране блокировки приложения (keyMark в app.js). -->
+  <defs>
+    <linearGradient id="ink" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#34446f"/>
+      <stop offset="0.55" stop-color="#1f2a44"/>
+      <stop offset="1" stop-color="#141a2c"/>
+    </linearGradient>
+    <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f6d27a"/>
+      <stop offset="0.45" stop-color="#d9a441"/>
+      <stop offset="1" stop-color="#a8761d"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.32" r="0.55">
+      <stop offset="0" stop-color="#d9a441" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#d9a441" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="lift" x="-40%" y="-30%" width="180%" height="160%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#05070d" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#ink)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#glow)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="3"/>
+  <g filter="url(#lift)" fill="url(#brass)">
+    <!-- Кольцо -->
+    <path fill-rule="evenodd" d="M512 182a128 128 0 1 1 0 256 128 128 0 1 1 0-256zm0 70a58 58 0 1 0 0 116 58 58 0 1 0 0-116z"/>
+    <!-- Стержень с острым концом -->
+    <path d="M482 420h60v352l-30 40-30-40z"/>
+    <!-- Бородка: два зубца разной длины -->
+    <path d="M540 560h86a14 14 0 0 1 14 14v34a14 14 0 0 1-14 14h-86z"/>
+    <path d="M540 652h58a14 14 0 0 1 14 14v30a14 14 0 0 1-14 14h-58z"/>
+  </g>
+  <!-- Насечка на кольце — блик металла -->
+  <path d="M430 236a110 110 0 0 1 96-44" fill="none" stroke="#fff6dc" stroke-opacity="0.55" stroke-width="12" stroke-linecap="round"/>
+</svg>

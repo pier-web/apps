@@ -256,12 +256,13 @@ const versionOf = async (file) => createHash('sha256').update(await readFile(fil
 
 /**
  * Приложения в подпапках src/ (src/manifest/ — Manifest Editor, src/calculator/ —
- * Calculator): метка версии, как у витрины, — у ссылок на .css/.js в index.html и
+ * Calculator, src/passwords/ — Passwords): метка версии, как у витрины, — у ссылок
+ * на .css/.js в index.html и
  * у import в модулях,
  * иначе часовой кэш отдал бы новый app.js со старым lint.js.
  */
 async function versionApps() {
-  for (const dir of ['manifest', 'calculator']) {
+  for (const dir of ['manifest', 'calculator', 'passwords']) {
     const srcDir = path.join(SRC, dir);
     const outDir = path.join(OUT, dir);
     // Своим файлам — одна метка на всю папку: import тянет import, и метка по
