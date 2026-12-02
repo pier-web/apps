@@ -8,6 +8,7 @@
   "start_url": "/manifest/",
   "scope": "/manifest/",
   "display": "standalone",
+  "display_override": ["window-controls-overlay"],
   "background_color": "#ffffff",
   "theme_color": "#f06a1d",
   "categories": ["utilities", "productivity"],
