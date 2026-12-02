@@ -1,7 +1,8 @@
 {
   "$comment": "Pier Store: адреса манифестов. Имя, описание и переводы (translations), категории (categories), иконка и разрешения берутся из самого манифеста. featured — избранное витрины.",
   "featured": [
-    "https://phono.bythe.net/manifest.webmanifest"
+    "https://phono.bythe.net/manifest.webmanifest",
+    "https://apps.bythe.net/calculator/manifest.webmanifest"
   ],
   "apps": [
     "https://phono.bythe.net/manifest.webmanifest",
