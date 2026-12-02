@@ -33,7 +33,7 @@ const SELF_ORIGIN = 'https://apps.bythe.net';
 // Те же имена, что принимает Pier (docs/pier.md, «Разрешения»). Неизвестное —
 // ошибка: Pier его отбросит, а магазин показал бы обещание, которого нет.
 const KNOWN_PERMISSIONS = new Set([
-  'files', 'network', 'bluetooth', 'usb', 'hid', 'serial', 'midi', 'notifications',
+  'files', 'network', 'bluetooth', 'usb', 'hid', 'hid-input', 'serial', 'midi', 'notifications',
   'camera', 'microphone', 'location', 'clipboard-read', 'screen', 'printers', 'signature', 'keys',
 ]);
 // Категории — из `categories` самого манифеста, по списку известных значений W3C
@@ -255,12 +255,13 @@ function renderPage(template, apps, lang) {
 const versionOf = async (file) => createHash('sha256').update(await readFile(file)).digest('hex').slice(0, 8);
 
 /**
- * Приложения в подпапках src/ (src/manifest/ — Manifest Editor): метка версии,
- * как у витрины, — у ссылок на .css/.js в index.html и у import в модулях,
+ * Приложения в подпапках src/ (src/manifest/ — Manifest Editor, src/calculator/ —
+ * Calculator): метка версии, как у витрины, — у ссылок на .css/.js в index.html и
+ * у import в модулях,
  * иначе часовой кэш отдал бы новый app.js со старым lint.js.
  */
 async function versionApps() {
-  for (const dir of ['manifest']) {
+  for (const dir of ['manifest', 'calculator']) {
     const srcDir = path.join(SRC, dir);
     const outDir = path.join(OUT, dir);
     // Своим файлам — одна метка на всю папку: import тянет import, и метка по

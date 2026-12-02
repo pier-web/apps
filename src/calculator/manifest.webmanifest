@@ -1,0 +1,33 @@
+{
+  "id": "/calculator/",
+  "name": "Calculator",
+  "short_name": "Calculator",
+  "description": "Type calculations naturally: exact decimals, unit conversion, dates, programmer mode, a tape with variables, and full keyboard control. Works offline.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "/calculator/",
+  "scope": "/calculator/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay"],
+  "background_color": "#ffffff",
+  "theme_color": "#23262e",
+  "categories": ["utilities", "productivity"],
+  "icons": [
+    { "src": "/calculator/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/calculator/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/calculator/icon-1024.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" },
+    { "src": "/calculator/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "screenshots": [
+    { "src": "/calculator/screenshot-1.png", "sizes": "2200x1440", "type": "image/png", "form_factor": "wide", "label": "Type naturally: percentages, units, variables and a tape of results" },
+    { "src": "/calculator/screenshot-2.png", "sizes": "2200x1440", "type": "image/png", "form_factor": "wide", "label": "Programmer mode: hex, octal and binary, clickable bits, word size and two’s complement" },
+    { "src": "/calculator/screenshot-3.png", "sizes": "2200x1440", "type": "image/png", "form_factor": "wide", "label": "Scientific functions with exact results, in dark mode" }
+  ],
+  "translations": {
+    "ru": {
+      "name": "Калькулятор",
+      "short_name": "Калькулятор",
+      "description": "Пишите расчёт как есть: точные десятичные дроби, единицы измерения, даты, режим программиста, лента с переменными и вся клавиатура. Работает без сети."
+    }
+  }
+}

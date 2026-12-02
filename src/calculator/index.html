@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Calculator</title>
+<meta name="description" content="A calculator you type into: exact decimals, units, dates, programmer mode, a tape with variables, and the full keyboard. Works offline.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Calculator">
+<meta property="og:description" content="Type naturally: 12% of 340, 5 km to mi, 0xff + 0b101, today + 90 days.">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1e1e20" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://apps.bythe.net/calculator/">
+<!-- Токены и темы macOS / Windows 11 / GNOME — общие с магазином (../app.css);
+     ../boot.js до отрисовки ставит data-os и метку «внутри Pier». -->
+<link rel="stylesheet" href="../app.css">
+<link rel="stylesheet" href="app.css">
+<script src="../boot.js"></script>
+</head>
+<body>
+<div class="calc" id="calc" data-mode="basic">
+  <aside class="tape" id="tape" aria-labelledby="tape-title">
+    <header class="tape__head">
+      <h2 class="tape__title" id="tape-title">Tape</h2>
+      <button class="iconBtn" type="button" id="clear-tape" hidden></button>
+    </header>
+    <ol class="tape__list" id="tape-list"></ol>
+    <div class="tape__empty" id="tape-empty"></div>
+    <section class="vars" id="vars" hidden>
+      <h3 class="vars__title" id="vars-title">Variables</h3>
+      <ul class="vars__list" id="vars-list"></ul>
+    </section>
+  </aside>
+
+  <main class="main">
+    <div class="bar" id="bar">
+      <div class="modes" role="tablist" id="modes"></div>
+      <div class="bar__tools" id="bar-tools"></div>
+    </div>
+
+    <section class="display" id="display">
+      <div class="entry" id="entry">
+        <div class="entry__hl" id="hl" aria-hidden="true"></div>
+        <textarea class="entry__input" id="input" rows="1" spellcheck="false" autocomplete="off" autocapitalize="off"
+          aria-describedby="status result-line" enterkeyhint="done"></textarea>
+      </div>
+      <div class="status" id="status">
+        <p class="status__msg" id="status-msg"></p>
+        <div class="status__badges" id="badges"></div>
+      </div>
+      <div class="result-line" id="result-line">
+        <button class="result" type="button" id="result"></button>
+      </div>
+      <div class="alts" id="alts"></div>
+    </section>
+
+    <section class="prog" id="prog" hidden></section>
+
+    <section class="keypad" id="keypad"></section>
+  </main>
+</div>
+
+<dialog class="sheet" id="settings"></dialog>
+<dialog class="sheet sheet--wide" id="help"></dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="sr" id="announce" aria-live="polite" aria-atomic="true"></div>
+<noscript><p class="noscript">Calculator needs JavaScript.</p></noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
