@@ -110,7 +110,7 @@ export async function openCoordinator(o) {
         done: it.qty - Math.max(0, left[it.barcode] ?? 0),
         product: productOf(s, it.barcode),
       })),
-      units: order.units.map((u) => ({ barcode: u.barcode, kizId: u.kizId || null, kiz: u.kizId ? s.marking[u.kizId]?.cis : null })),
+      units: order.units.map((u) => ({ barcode: u.barcode, kizId: u.kizId || null, kiz: u.kizId ? s.marking[u.kizId]?.cis : null, check: u.kizId ? s.marking[u.kizId]?.check || null : null })),
       multi: totalUnits(order) > 1,
     };
   }

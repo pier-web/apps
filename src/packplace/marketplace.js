@@ -102,7 +102,7 @@ export const effects = {
       const config = env.printerConfig?.(device) || printer.config;
       const job = await env.labels.prepare(sticker, config);
       await env.coordinator.markStickerPrinted({ orderId });
-      const r = await printer.execute({ kind: 'print', bytes: job.bytes, preview: job.preview, jobName: `${orderId} v${labelVersion} #${attempt}` });
+      const r = await printer.execute({ kind: 'print', bytes: job.bytes, preview: job.preview && { ...job.preview, orderId }, jobName: `${orderId} v${labelVersion} #${attempt}` });
       return { status: r?.status || 'completed', result: { job: r?.result?.job ?? null } };
     },
     // Сверки нет: подтверждение печати — скан этикетки оператором (ТЗ 3.4).

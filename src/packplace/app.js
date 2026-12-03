@@ -22,7 +22,7 @@ import { STRINGS } from './strings.js';
 import { createSound } from './sound.js';
 import { hidPosScanner, serialScanner, keyboardScanner, emulatedScanner } from './scanner.js';
 import { systemQueuePrinter, networkPrinter, emulatedPrinter, toMono, mmToDots, calibrationLabel, compileLabel, DEFAULT_PRINTER } from './printer.js';
-import { svg as code128 } from './code128.js';
+import { svg as code128, modules as code128Modules } from './code128.js';
 import { displayMarking } from './gs1.js';
 import { demoMarketplace, demoKizChecker, demoKiz, DEMO_PRODUCTS } from './demo.js';
 import { pierHttp } from './http.js';
@@ -142,7 +142,7 @@ const ui = {
   supplyScan: null,          // id поставки в режиме погрузки
   journalQuery: '',
   chain: null,
-  lastLabel: null,
+  labels: [],               // этикетки эмулятора принтера, новые первыми
 };
 const devices = new Map();   // логическое имя → адаптер ('label-printer')
 const scanners = [];         // все физические сканеры — одно логическое «scanner»
@@ -540,7 +540,11 @@ async function connectDevices() {
   if (printer) {
     devices.set('label-printer', printer);
     printer.subscribe((e) => {
-      if (e.type === 'printer.job') { ui.lastLabel = e.job.preview; render(); }
+      if (e.type === 'printer.job') {
+        ui.labels.unshift({ ...(e.job.preview || {}), out: e.job.out, at: e.job.at });
+        ui.labels.length = Math.min(ui.labels.length, 8);
+        render();
+      }
       if (e.type === 'device.connected' || e.type === 'device.disconnected') {
         updateDeviceState();
         engine?.dispatch(makeEvent(e.type, { source: 'label-printer', workstation: cfg.workstation.id, payload: {} }));
@@ -613,6 +617,44 @@ function textMono(lines, { width, size, weight = 600 }) {
   return { mono: toMono(g.getImageData(0, 0, c.width, c.height)), canvas: c };
 }
 
+/**
+ * Этикетка так, как её напечатает принтер: те же точки, что уходят в TSPL/ZPL
+ * (битмапы и штрихкоды с целым модулем), со смещением калибровки. Это и есть
+ * «бумажка» эмулятора — не макет, а растр задания.
+ */
+function labelImage(label, config) {
+  const c = { ...DEFAULT_PRINTER, ...config };
+  const w = mmToDots(c.widthMm, c.dpi);
+  const h = mmToDots(c.heightMm, c.dpi);
+  const { c: canvas, g } = canvasOf(w, h);
+  const ox = mmToDots(c.offsetXmm, c.dpi);
+  const oy = mmToDots(c.offsetYmm, c.dpi);
+  for (const el of label.elements) {
+    if (el.type === 'image') {
+      const { width, height, rowBytes, bits } = el.mono;
+      const img = g.createImageData(width, height);
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const on = bits[y * rowBytes + (x >> 3)] & (0x80 >> (x & 7));
+        const i = (y * width + x) * 4;
+        const v = on ? 0 : 255;
+        img.data[i] = v; img.data[i + 1] = v; img.data[i + 2] = v; img.data[i + 3] = 255;
+      }
+      g.putImageData(img, el.x + ox, el.y + oy);
+    } else if (el.type === 'barcode') {
+      let x = el.x + ox;
+      code128Modules(el.text).forEach((m, i) => {
+        if (i % 2 === 0) g.fillRect(x, el.y + oy, m * (el.module || 2), el.height);
+        x += m * (el.module || 2);
+      });
+    }
+  }
+  return canvas.toDataURL('image/png');
+}
+
+function labelPaper(l) {
+  return el('div', { class: `paper${l.out === false ? ' is-lost' : ''}` }, l.image ? el('img', { src: l.image, alt: l.code || '' }) : el('span', { text: l.code || '' }));
+}
+
 async function imageFromData(src) {
   const img = new Image();
   img.decoding = 'sync';
@@ -639,7 +681,7 @@ async function rasterizeSticker(sticker, config) {
         { type: 'barcode', x: mmToDots(4, c.dpi), y: Math.round(h * 0.52), height: Math.round(h * 0.36), module: c.dpi >= 300 ? 3 : 2, text: m.code },
       ],
     };
-    label.preview = { title: m.title, lines: m.lines, code: m.code, marketplace: m.marketplace };
+    label.preview = { image: labelImage(label, c), code: m.code };
     return label;
   }
   const mime = { png: 'image/png', svg: 'image/svg+xml', pdf: 'application/pdf' }[sticker.format];
@@ -655,7 +697,7 @@ async function rasterizeSticker(sticker, config) {
   g.imageSmoothingEnabled = sticker.format !== 'png';
   g.drawImage(img, 0, 0, w, h);
   const label = { elements: [{ type: 'image', x: 0, y: 0, mono: toMono(g.getImageData(0, 0, w, h)) }] };
-  label.preview = { image: canvas.toDataURL('image/png'), code: sticker.code };
+  label.preview = { image: labelImage(label, c), code: sticker.code };
   return label;
 }
 
@@ -665,10 +707,11 @@ async function printCalibration() {
   const code = `TEST${randomId(6)}`;
   const c = { ...DEFAULT_PRINTER, ...cfg.workstation.printerConfig };
   const text = textMono([t('devices.testLabelTitle'), `${c.widthMm}×${c.heightMm} мм · ${c.dpi} dpi`], { width: mmToDots(c.widthMm - 6, c.dpi), size: Math.round(mmToDots(c.heightMm, c.dpi) / 12) });
-  const bytes = compileLabel(calibrationLabel(c, code, text.mono), c);
+  const testLabel = calibrationLabel(c, code, text.mono);
+  const bytes = compileLabel(testLabel, c);
   ui.calibration = { code, at: Date.now(), ok: false };
   try {
-    await printer.execute({ kind: 'print', bytes, preview: { title: t('devices.testLabelTitle'), lines: [], code }, jobName: 'Packplace test' });
+    await printer.execute({ kind: 'print', bytes, preview: { image: labelImage(testLabel, c), code }, jobName: 'Packplace test' });
     toast(t('devices.testPrinted'));
   } catch (error) {
     toast(reasonText(error.code || 'printer.disconnected'));
@@ -693,6 +736,13 @@ function render() {
   if (!drawer.hidden) drawer.replaceChildren(renderEmulator());
 }
 
+/** Честный знак: none — проверка не настроена; unknown — ещё не спрашивали; ready/degraded. */
+function kizState() {
+  if (!cfg.demo && !cfg.integrations.gismt.enabled) return 'none';
+  const st = coordinator?.status.kiz;
+  return st === 'online' ? 'ready' : st === 'degraded' ? 'degraded' : 'idle';
+}
+
 function topBar(extra = []) {
   const configured = cfg.demo || cfg.integrations.wb.enabled || cfg.integrations.ozon.enabled;
   const integ = Object.values(coordinator?.status.integrations || {});
@@ -704,6 +754,7 @@ function topBar(extra = []) {
       dot('scanner', deviceState.scanner, t(`device.scanner.${deviceState.scanner}`)),
       dot('printer', deviceState.printer === 'unknown' ? 'ready' : deviceState.printer, t(`device.printer.${deviceState.printer}`)),
       dot('wifi', netState, t(`device.net.${netState}`)),
+      dot('kiz', kizState(), t(`device.kiz.${kizState()}`)),
     ]),
     el('div', { class: 'bar__extra' }, extra),
   ]);
@@ -731,11 +782,11 @@ function renderSetup() {
     field(t('setup.ws'), el('input', { name: 'ws', placeholder: t('setup.wsPlaceholder') })),
     field(t('setup.name'), el('input', { name: 'name', required: true, autocomplete: 'name' })),
     field(t('setup.pin'), el('input', { name: 'pin', required: true, inputmode: 'numeric', type: 'password', minlength: 4, autocomplete: 'new-password' })),
-    el('div', { class: 'row' }, [
+    el('div', { class: 'hstack' }, [
       el('button', { class: 'btn btn--primary', type: 'submit', text: t('setup.create') }),
       el('a', { class: 'btn', href: '?demo', text: t('setup.tryDemo') }),
     ]),
-    !epwa && el('p', { class: 'note' }, [t('setup.browserNote'), ' ', el('button', { class: 'link', type: 'button', onclick: openInPier, text: t('setup.openInPier') })]),
+    !epwa && el('p', { class: 'hint' }, [t('setup.browserNote'), ' ', el('button', { class: 'link', type: 'button', onclick: openInPier, text: t('setup.openInPier') })]),
   ]);
   return el('main', { class: 'center' }, form);
 }
@@ -810,14 +861,27 @@ function renderOperator() {
   const prompt = deviceProblem && type !== 'error' ? t(`device.problem.${deviceProblem}`) : tp(state.prompt || 'pack.scanProduct');
   const remaining = Object.values(coordinator.state.orders).filter((o) => o.status === 'new').length;
 
+  const checking = inst?.state === 'check_kiz';
   const items = order ? el('ul', { class: 'items' }, order.items.map((it) => {
     const p = it.product || {};
     const full = it.done >= it.qty;
+    const units = order.units.filter((u) => u.barcode === it.barcode);
+    // Коды маркировки экземпляров — то, что видно от Честного знака на месте сборки.
+    const kizLines = p.marked ? units.map((u) => el('li', { class: `kiz kiz--${u.kiz ? (u.check === 'deferred' ? 'deferred' : 'ok') : checking ? 'checking' : 'wait'}` }, [
+      icon(u.kiz ? 'done' : 'kiz', 16),
+      el('code', { text: u.kiz ? displayMarking(u.kiz) : t(checking ? 'pack.kizChecking' : 'pack.kizWaiting') }),
+      u.kiz && el('span', { class: 'kiz__state', text: t(u.check === 'deferred' ? 'pack.kizDeferred' : 'pack.kizOk') }),
+    ])) : [];
     return el('li', { class: `item${full ? ' is-done' : ''}` }, [
-      el('span', { class: 'item__check' }, full ? icon('done', 22) : el('span', { class: 'item__count', text: `${it.done}/${it.qty}` })),
-      el('span', { class: 'item__name', text: productName(p) }),
-      el('span', { class: 'item__meta', text: [productColor(p), p.size].filter(Boolean).join(' · ') }),
-      p.marked && el('span', { class: 'tag', text: t('pack.marked') }),
+      el('div', { class: 'item__row' }, [
+        el('span', { class: 'item__check' }, full ? icon('done', 22) : el('span', { class: 'item__count', text: `${it.done}/${it.qty}` })),
+        el('span', { class: 'item__text' }, [
+          el('span', { class: 'item__name', text: productName(p) }),
+          el('span', { class: 'item__meta', text: productMeta(p) }),
+        ]),
+        p.marked && el('span', { class: 'tag', text: t('pack.marked') }),
+      ]),
+      kizLines.length ? el('ul', { class: 'kizlist' }, kizLines) : null,
     ]);
   })) : null;
 
@@ -826,10 +890,13 @@ function renderOperator() {
     el('div', { class: 'photo', style: `--hue:${current.product?.hue ?? 210}` }, el('span', { text: initials(productName(current.product || {})) })),
     el('div', { class: 'order__text' }, [
       el('div', { class: 'order__name', text: productName(current.product || {}) }),
-      el('div', { class: 'order__meta', text: [productColor(current.product || {}), current.product?.size].filter(Boolean).join(' · ') }),
+      el('div', { class: 'order__meta', text: productMeta(current.product || {}) }),
       el('div', { class: 'order__id' }, [el('span', { class: `mp mp--${order.marketplace}`, text: order.marketplace === 'wb' ? 'WB' : 'Ozon' }), el('span', { text: order.externalId })]),
     ]),
   ]) : null;
+  // Эмулятор принтера: этикетка этого заказа — рядом, как будто вышла из принтера.
+  const printed = emulatorPrinter() && order ? ui.labels.find((l) => l.orderId === order.id) : null;
+  const paper = printed ? el('figure', { class: 'out' }, [labelPaper(printed), el('figcaption', { text: printed.out ? t('emu.labelOut') : t('emu.labelLost') })]) : null;
 
   const supervisorPanel = supervisor && supervisor.until > Date.now() ? el('aside', { class: 'super' }, [
     el('div', { class: 'super__who' }, [icon('supervisor', 22), el('b', { text: t('super.title', { name: supervisor.user.name }) })]),
@@ -853,7 +920,7 @@ function renderOperator() {
         el('h1', { class: 'prompt', 'aria-live': 'assertive', text: ui.flash === 'done' ? tp('pack.done') : prompt }),
         ui.reason && ui.flash !== 'done' && el('p', { class: 'reason', text: reasonText(ui.reason, ui.reasonParams) }),
       ]),
-      (card || items) && el('div', { class: 'op__order' }, [card, order?.multi && items]),
+      (card || items) && el('div', { class: 'op__order' }, [el('div', { class: 'op__stack' }, [card, items]), paper]),
     ]),
     supervisorPanel,
     el('footer', { class: 'ticker' }, ui.lastScans.map((s) => el('span', { class: `tick tick--${s.kind}` }, [el('time', { text: fmtTime(s.at) }), el('span', { text: s.text })]))),
@@ -863,14 +930,16 @@ function renderOperator() {
 const counter = (label, value) => el('div', { class: 'counter' }, [el('b', { text: new Intl.NumberFormat(t.lang === 'pseudo' ? 'en' : t.lang).format(value) }), el('span', { text: label })]);
 const productName = (p) => (t.lang === 'ru' ? p.name : p.nameEn || p.name) || p.barcode || '';
 const productColor = (p) => (t.lang === 'ru' ? p.color : p.colorEn || p.color);
+// Пустые значения («—» у товара без размера) не показываются.
+const productMeta = (p) => [productColor(p), p.size].filter((x) => x && x !== '—').join(' · ');
 
 // ----- Консоль -----
-const TABS = ['orders', 'supplies', 'journal', 'devices', 'sheet', 'users', 'integrations', 'settings'];
+const TABS = ['orders', 'marking', 'supplies', 'journal', 'devices', 'sheet', 'users', 'integrations', 'settings'];
 function renderConsole() {
-  const tabs = TABS.filter((tab) => can(tab === 'supplies' ? 'orders' : tab));
+  const tabs = TABS.filter((tab) => can(tab === 'supplies' ? 'orders' : tab === 'marking' ? 'journal' : tab));
   if (!tabs.includes(consoleTab)) consoleTab = tabs[0] || 'journal';
   const body = {
-    orders: renderOrders, supplies: renderSupplies, journal: renderJournal, devices: renderDevices,
+    orders: renderOrders, marking: renderMarking, supplies: renderSupplies, journal: renderJournal, devices: renderDevices,
     sheet: renderSheet, users: renderUsers, integrations: renderIntegrations, settings: renderSettings,
   }[consoleTab];
   return el('div', { class: 'console' }, [
@@ -887,7 +956,7 @@ function renderConsole() {
 }
 
 function table(headers, rows, empty) {
-  if (!rows.length) return el('p', { class: 'empty', text: empty });
+  if (!rows.length) return el('p', { class: 'empty-state', text: empty });
   return el('div', { class: 'table-wrap' }, el('table', { class: 'table' }, [
     el('thead', {}, el('tr', {}, headers.map((h) => el('th', { text: h })))),
     el('tbody', {}, rows.map((r) => el('tr', {}, r.map((c) => el('td', {}, c ?? ''))))),
@@ -900,7 +969,6 @@ function renderOrders() {
   const s = coordinator.state;
   const orders = Object.values(s.orders).sort((a, b) => Date.parse(a.shipBy || 0) - Date.parse(b.shipBy || 0));
   const review = orders.filter((o) => o.status === 'review' || o.review);
-  const quarantine = Object.values(s.marking).filter((m) => m.status === 'quarantine' && !m.decision);
   const counts = {};
   for (const o of orders) counts[o.status] = (counts[o.status] || 0) + 1;
   return [
@@ -911,14 +979,6 @@ function renderOrders() {
       `${o.marketplace.toUpperCase()} ${o.externalId}`, reasonText(o.review?.reason || 'lease.expired'),
       el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { await coordinator.resolveReview({ orderId: o.id, action: o.status === 'review' ? 'return' : 'ack' }).catch((e) => toast(reasonText(e.code))); render(); }, text: o.status === 'review' ? t('orders.returnToPool') : t('orders.ack') }),
     ]), '') : null,
-    quarantine.length ? el('h3', { text: t('orders.quarantine') }) : null,
-    quarantine.length ? table([t('orders.col.kiz'), t('orders.col.reason'), ''], quarantine.map((m) => [
-      el('code', { text: displayMarking(m.cis) }), reasonText(`kiz.${m.reason}`),
-      el('div', { class: 'row' }, [
-        el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { await coordinator.quarantineResolve({ kizId: m.id, decision: 'writeOff' }); render(); }, text: t('orders.writeOff') }),
-        el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { await coordinator.quarantineResolve({ kizId: m.id, decision: 'release' }); render(); }, text: t('orders.release') }),
-      ]),
-    ]), '') : null,
     el('h3', { text: t('orders.all') }),
     table([t('orders.col.order'), t('orders.col.items'), t('orders.col.shipBy'), t('orders.col.status'), t('orders.col.lease')], orders.map((o) => [
       el('span', {}, [el('span', { class: `mp mp--${o.marketplace}`, text: o.marketplace === 'wb' ? 'WB' : 'Ozon' }), ' ', o.externalId]),
@@ -927,6 +987,53 @@ function renderOrders() {
       statusTag(o.status),
       o.lease && s.leases[o.lease] ? `${s.leases[o.lease].workstation} · ${t('orders.until', { time: fmtTime(s.leases[o.lease].expiresAt) })}` : '',
     ]), t('orders.empty')),
+  ];
+}
+
+function renderMarking() {
+  const s = coordinator.state;
+  const codes = Object.values(s.marking).sort((a, b) => b.at - a.at);
+  const quarantine = codes.filter((m) => m.status === 'quarantine' && !m.decision);
+  const st = kizState();
+  const env = cfg.demo ? 'demo' : cfg.integrations.gismt.env;
+  const orderName = (id) => { const o = s.orders[id]; return o ? `${o.marketplace === 'wb' ? 'WB' : 'Ozon'} ${o.externalId}` : '—'; };
+  const productOfGtin = (gtin) => Object.values(s.products).find((p) => p.gtin === gtin);
+  const deferred = codes.filter((m) => m.check === 'deferred').length;
+  return [
+    el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.marking') })]),
+    el('section', { class: `box box--wide gis gis--${st}` }, [
+      el('div', { class: 'gis__head' }, [
+        el('span', { class: `dev dev--${st}` }, [icon('kiz', 22)]),
+        el('div', {}, [
+          el('b', { text: t('integrations.gismt') }),
+          el('div', { class: 'muted', text: `${t(`integrations.kiz.${coordinator.status.kiz}`)} · ${t(`marking.env.${env}`)}` }),
+        ]),
+      ]),
+      el('p', { class: 'hint', text: t('marking.how') }),
+      deferred ? el('p', { class: 'banner banner--bad', text: t('marking.deferred', { n: deferred }) }) : null,
+    ]),
+    el('div', { class: 'stats' }, [
+      counter(t('marking.status.reserved'), codes.filter((m) => m.status === 'reserved').length),
+      counter(t('marking.status.attached'), codes.filter((m) => m.status === 'attached').length),
+      counter(t('marking.status.quarantine'), quarantine.length),
+    ]),
+    quarantine.length ? el('h3', { text: t('orders.quarantine') }) : null,
+    quarantine.length ? table([t('orders.col.kiz'), t('orders.col.items'), t('orders.col.reason'), ''], quarantine.map((m) => [
+      el('code', { text: displayMarking(m.cis) }), productName(productOfGtin(m.gtin) || { barcode: m.gtin }), reasonText(`kiz.${m.reason}`),
+      el('div', { class: 'hstack' }, [
+        el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { await coordinator.quarantineResolve({ kizId: m.id, decision: 'writeOff' }); render(); }, text: t('orders.writeOff') }),
+        el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { await coordinator.quarantineResolve({ kizId: m.id, decision: 'release' }); render(); }, text: t('orders.release') }),
+      ]),
+    ]), '') : null,
+    el('h3', { text: t('marking.all') }),
+    table([t('orders.col.kiz'), t('orders.col.items'), t('orders.col.order'), t('orders.col.status'), t('marking.col.check'), t('journal.col.time')], codes.map((m) => [
+      el('code', { text: displayMarking(m.cis) }),
+      productName(productOfGtin(m.gtin) || { barcode: m.gtin }),
+      orderName(m.orderId),
+      el('span', { class: `status status--${m.status === 'quarantine' ? 'wrong' : m.status === 'attached' ? 'completed' : 'leased'}`, text: t(`marking.status.${m.status}`) }),
+      m.status === 'quarantine' ? reasonText(`kiz.${m.reason}`) : t(m.check === 'deferred' ? 'pack.kizDeferred' : 'pack.kizOk'),
+      fmtTime(m.at),
+    ]), t('marking.empty')),
   ];
 }
 
@@ -947,7 +1054,7 @@ function renderSupplies() {
       String(x.orders.length),
       `${x.scanned.length} / ${x.orders.length}`,
       statusTag(x.status),
-      x.status === 'open' ? el('div', { class: 'row' }, [
+      x.status === 'open' ? el('div', { class: 'hstack' }, [
         el('button', { class: 'btn btn--small', type: 'button', onclick: () => { ui.supplyScan = x.id; render(); }, text: t('supply.load') }),
         el('button', { class: 'btn btn--small btn--primary', type: 'button', onclick: async () => { try { await coordinator.closeSupply(x.id); toast(t('supply.closed')); } catch (e) { toast(reasonText(e.code, e.params)); } render(); }, text: t('supply.close') }),
       ]) : '',
@@ -967,7 +1074,7 @@ function renderJournal() {
   return [
     el('div', { class: 'panel__head' }, [
       el('h2', { text: t('tab.journal') }),
-      el('input', { class: 'search', type: 'search', placeholder: t('journal.search'), value: ui.journalQuery, oninput: (e) => { ui.journalQuery = e.target.value; render(); $('journal-search')?.focus(); }, id: 'journal-search' }),
+      el('input', { class: 'jsearch', type: 'search', placeholder: t('journal.search'), value: ui.journalQuery, oninput: (e) => { ui.journalQuery = e.target.value; render(); $('journal-search')?.focus(); }, id: 'journal-search' }),
       el('button', { class: 'btn', type: 'button', onclick: async () => {
         const head = coordinator.head(cfg.workstation.id, shift.id);
         ui.chain = await verifyChain(await store.read(journal.stream), head?.hash);
@@ -979,7 +1086,7 @@ function renderJournal() {
     el('p', { class: 'muted', text: t('journal.shift', { id: shift.id, n: records.length }) }),
     table([t('journal.col.time'), t('journal.col.who'), t('journal.col.event'), t('journal.col.transition'), t('journal.col.result')], rows.map((r) => [
       fmtTime(Date.parse(r.at)),
-      r.operator || r.user || '',
+      userName(r.operator || r.user),
       r.kind === 'session' ? t(`session.${r.action}`) : describeEvent(r.event),
       r.kind === 'session' ? '' : r.from === r.to ? r.to || '' : `${r.from || '∅'} → ${r.to}`,
       r.reason ? el('span', { class: 'status status--wrong', text: reasonText(r.reason, r.params) }) : r.effect ? `${r.effect.key}: ${r.effect.status}` : '',
@@ -987,12 +1094,14 @@ function renderJournal() {
   ];
 }
 
+const userName = (id) => cfg.users.find((u) => u.id === id)?.name || id || '';
+
 function describeEvent(e) {
   if (!e) return '';
   const p = e.payload || {};
   if (e.type === 'barcode.scanned') return `${t(`scan.kind.${p.kind || 'product'}`)} ${p.kind === 'kiz' ? displayMarking(p.code) : p.code || ''}`;
   if (e.type === 'operator.command') return `${t('scan.kind.command')} ${p.command}${p.role === 'supervisor' ? ` (${t('role.supervisor')})` : ''}`;
-  return e.type;
+  return t.has(`event.${e.type}`) ? t(`event.${e.type}`) : e.type;
 }
 
 function exportJournal() {
@@ -1016,16 +1125,16 @@ function renderDevices() {
     el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.devices') })]),
     el('h3', { text: t('devices.scanners') }),
     table([t('devices.col.kind'), t('devices.col.id'), t('orders.col.status'), t('devices.col.kiz'), ''], scannerRows, t('devices.noScanners')),
-    el('div', { class: 'row' }, [
+    el('div', { class: 'hstack' }, [
       el('button', { class: 'btn', type: 'button', disabled: !epwa?.hid, onclick: addHidScanner, text: t('devices.addHid') }),
       el('button', { class: 'btn', type: 'button', disabled: !epwa?.serial, onclick: addSerialScanner, text: t('devices.addSerial') }),
       el('button', { class: 'btn', type: 'button', onclick: async () => { cfg.workstation.scanners.push({ kind: 'keyboard' }); await saveConfig(); await connectDevices(); render(); }, text: t('devices.addKeyboard') }),
       el('button', { class: 'btn', type: 'button', onclick: async () => { cfg.workstation.scanners.push({ kind: 'emulator' }); await saveConfig(); await connectDevices(); render(); }, text: t('devices.addEmulator') }),
     ]),
-    el('p', { class: 'note', text: t('devices.scannerNote') }),
+    el('p', { class: 'hint', text: t('devices.scannerNote') }),
     el('h3', { text: t('devices.printer') }),
     el('p', {}, [t('devices.printerNow'), ' ', el('b', { text: printer ? printerLabel(printer) : t('devices.noPrinter') })]),
-    el('div', { class: 'row' }, [
+    el('div', { class: 'hstack' }, [
       el('button', { class: 'btn', type: 'button', disabled: !epwa?.printer, onclick: choosePrinterQueue, text: t('devices.chooseQueue') }),
       el('button', { class: 'btn', type: 'button', disabled: !epwa?.net, onclick: chooseNetworkPrinter, text: t('devices.chooseTcp') }),
       el('button', { class: 'btn', type: 'button', onclick: async () => { cfg.workstation.printer = { kind: 'emulator' }; await saveConfig(); await connectDevices(); render(); }, text: t('devices.chooseEmulator') }),
@@ -1038,11 +1147,11 @@ function renderDevices() {
       num('offsetXmm', t('devices.offsetX'), 0.5), num('offsetYmm', t('devices.offsetY'), 0.5),
       field(t('devices.direction'), el('select', { onchange: async (e) => { pc.direction = Number(e.target.value); await saveConfig(); } }, [0, 1].map((d) => el('option', { value: d, selected: pc.direction === d, text: d ? '180°' : '0°' })))),
     ]),
-    el('div', { class: 'row' }, [
+    el('div', { class: 'hstack' }, [
       el('button', { class: 'btn btn--primary', type: 'button', onclick: printCalibration, text: t('devices.testLabel') }),
       ui.calibration && el('span', { class: `status status--${ui.calibration.ok ? 'ready' : 'leased'}`, text: ui.calibration.ok ? t('devices.calibrationOk') : t('devices.calibrationWait', { code: ui.calibration.code }) }),
     ]),
-    el('p', { class: 'note', text: t('devices.printerNote') }),
+    el('p', { class: 'hint', text: t('devices.printerNote') }),
   ];
 }
 
@@ -1095,7 +1204,7 @@ async function chooseNetworkPrinter() {
     el('h2', { text: t('devices.chooseTcp') }),
     field(t('devices.host'), el('input', { name: 'host', required: true, placeholder: '192.168.1.50' })),
     field(t('devices.port'), el('input', { name: 'port', type: 'number', value: 9100 })),
-    el('div', { class: 'row' }, [el('button', { class: 'btn btn--primary', value: 'ok', text: t('common.save') }), el('button', { class: 'link', value: '', formnovalidate: true, text: t('common.cancel') })]),
+    el('div', { class: 'hstack' }, [el('button', { class: 'btn btn--primary', value: 'ok', text: t('common.save') }), el('button', { class: 'link', value: '', formnovalidate: true, text: t('common.cancel') })]),
   ]));
   dlg.showModal();
 }
@@ -1107,9 +1216,9 @@ function renderSheet() {
   (async () => {
     for (const name of Object.keys(COMMANDS).filter((c) => !COMMANDS[c].supervisor)) {
       const token = await commandToken(cfg.org, orgKey, name);
-      holder.append(el('figure', { class: 'code' }, [
-        el('div', { class: 'code__svg', html: code128(token, { height: 50, module: 1.6, label: false }) }),
-        el('figcaption', {}, langs.map((l) => el('span', { class: 'code__cap', text: createTranslator(catalogs, [l])(`command.${name}`) }))),
+      holder.append(el('figure', { class: 'svc' }, [
+        el('div', { class: 'barcode', html: code128(token, { height: 50, module: 1.6, label: false }) }),
+        el('figcaption', {}, langs.map((l) => el('span', { class: 'svc__cap', text: createTranslator(catalogs, [l])(`command.${name}`) }))),
       ]));
     }
   })();
@@ -1119,7 +1228,7 @@ function renderSheet() {
       el('button', { class: 'btn', type: 'button', onclick: () => window.print(), text: t('sheet.printA4') }),
       el('button', { class: 'btn', type: 'button', onclick: printSheetLabels, text: t('sheet.printLabels') }),
     ]),
-    el('p', { class: 'note', text: t('sheet.note') }),
+    el('p', { class: 'hint', text: t('sheet.note') }),
     holder,
   ];
 }
@@ -1136,7 +1245,7 @@ async function printSheetLabels() {
       { type: 'image', x: mmToDots(3, c.dpi), y: mmToDots(2, c.dpi), mono: text.mono },
       { type: 'barcode', x: mmToDots(3, c.dpi), y: Math.round(mmToDots(c.heightMm, c.dpi) * 0.5), height: Math.round(mmToDots(c.heightMm, c.dpi) * 0.38), module: 1, text: token },
     ] };
-    await printer.execute({ kind: 'print', bytes: compileLabel(label, c), preview: { title: caps[0], lines: caps.slice(1), code: token }, jobName: `Packplace ${name}` }).catch(() => {});
+    await printer.execute({ kind: 'print', bytes: compileLabel(label, c), preview: { image: labelImage(label, c), code: token }, jobName: `Packplace ${name}` }).catch(() => {});
   }
   toast(t('sheet.printed'));
 }
@@ -1149,7 +1258,7 @@ function renderUsers() {
       el('span', { class: 'who' }, [el('span', { class: 'avatar', text: initials(u.name) }), u.name]),
       t(`role.${u.role}`), u.lang === 'ru' ? 'Русский' : 'English',
       t('users.cardVersion', { n: u.cardVersion || 1 }),
-      el('div', { class: 'row' }, [
+      el('div', { class: 'hstack' }, [
         el('button', { class: 'btn btn--small', type: 'button', onclick: () => showCard(u), text: t('users.card') }),
         el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { u.cardVersion = (u.cardVersion || 1) + 1; await saveConfig(); toast(t('users.cardRevoked')); render(); }, text: t('users.revokeCard') }),
         el('button', { class: 'btn btn--small', type: 'button', onclick: () => editUser(u), text: t('common.edit') }),
@@ -1180,7 +1289,7 @@ function editUser(user) {
     field(t('users.col.role'), el('select', { name: 'role' }, roles.map((r) => el('option', { value: r, selected: (user?.role || 'operator') === r, text: t(`role.${r}`) })))),
     field(t('users.col.lang'), el('select', { name: 'lang' }, [['ru', 'Русский'], ['en', 'English']].map(([v, n]) => el('option', { value: v, selected: (user?.lang || cfg.org.lang) === v, text: n })))),
     field(t('users.pin'), el('input', { name: 'pin', type: 'password', inputmode: 'numeric', minlength: user ? 0 : 4, autocomplete: 'new-password' }), user ? t('users.pinKeep') : null),
-    el('div', { class: 'row' }, [el('button', { class: 'btn btn--primary', value: 'ok', text: t('common.save') }), el('button', { class: 'link', value: '', formnovalidate: true, text: t('common.cancel') })]),
+    el('div', { class: 'hstack' }, [el('button', { class: 'btn btn--primary', value: 'ok', text: t('common.save') }), el('button', { class: 'link', value: '', formnovalidate: true, text: t('common.cancel') })]),
   ]));
   dlg.showModal();
 }
@@ -1193,10 +1302,10 @@ async function showCard(user) {
       el('div', { class: 'badge__org', text: cfg.org.name }),
       el('div', { class: 'badge__name', text: user.name }),
       el('div', { class: 'badge__role', text: t(`role.${user.role}`) }),
-      el('div', { class: 'code__svg', html: code128(token, { height: 46, module: 1.4, label: false }) }),
+      el('div', { class: 'barcode', html: code128(token, { height: 46, module: 1.4, label: false }) }),
     ]),
-    el('p', { class: 'note', text: t('users.cardNote') }),
-    el('div', { class: 'row' }, [el('button', { class: 'btn', type: 'button', onclick: () => window.print(), text: t('sheet.printA4') }), el('button', { class: 'btn btn--primary', value: '', text: t('common.close') })]),
+    el('p', { class: 'hint', text: t('users.cardNote') }),
+    el('div', { class: 'hstack' }, [el('button', { class: 'btn', type: 'button', onclick: () => window.print(), text: t('sheet.printA4') }), el('button', { class: 'btn btn--primary', value: '', text: t('common.close') })]),
   ]));
   dlg.showModal();
 }
@@ -1206,7 +1315,17 @@ function renderIntegrations() {
   const st = coordinator.status;
   const secretField = (label, key, placeholder) => field(label, el('input', { type: 'password', placeholder, autocomplete: 'off', onchange: async (e) => { if (e.target.value) { await secrets.set(key, e.target.value.trim()); e.target.value = ''; toast(t('integrations.saved')); } } }));
   const toggle = (path, label) => el('label', { class: 'check' }, [el('input', { type: 'checkbox', checked: !!path.obj[path.key], onchange: async (e) => { path.obj[path.key] = e.target.checked; await saveConfig(); coordinatorReload(); } }), el('span', { text: label })]);
-  if (cfg.demo) return [el('h2', { text: t('tab.integrations') }), el('p', { class: 'banner', text: t('integrations.demo') })];
+  if (cfg.demo) {
+    return [
+      el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.integrations') })]),
+      el('p', { class: 'banner', text: t('integrations.demo') }),
+      el('section', { class: 'box' }, [
+        el('h3', { text: t('integrations.gismt') }),
+        el('p', { class: 'muted', text: t(`integrations.kiz.${st.kiz}`) }),
+        el('p', { class: 'hint', text: t('integrations.demoGismt') }),
+      ]),
+    ];
+  }
   return [
     el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.integrations') })]),
     !epwa && el('p', { class: 'banner banner--bad', text: t('integrations.needPier') }),
@@ -1226,7 +1345,7 @@ function renderIntegrations() {
       field(t('integrations.env'), el('select', { onchange: async (e) => { cfg.integrations.gismt.env = e.target.value; await saveConfig(); } }, ['production', 'sandbox'].map((v) => el('option', { value: v, selected: cfg.integrations.gismt.env === v, text: t(`integrations.env.${v}`) })))),
       el('p', { class: 'muted', text: t(`integrations.kiz.${st.kiz}`) }),
       el('button', { class: 'btn btn--primary', type: 'button', disabled: !(epwa?.sign && ['signer', 'owner'].includes(session.user.role)), onclick: gismtSignIn, text: t('integrations.signIn') }),
-      el('p', { class: 'note', text: t('integrations.signNote') }),
+      el('p', { class: 'hint', text: t('integrations.signNote') }),
     ]),
     el('label', { class: 'check' }, [el('input', { type: 'checkbox', checked: cfg.org.settings.deferKizCheck, onchange: async (e) => { cfg.org.settings.deferKizCheck = e.target.checked; await saveConfig(); await coordinator.update((s) => { s.org.settings.deferKizCheck = e.target.checked; }); } }), el('span', { text: t('integrations.defer') })]),
   ];
@@ -1289,7 +1408,7 @@ function renderSettings() {
         toast(t('settings.keyRotated'));
         render();
       }, text: t('settings.rotateKey') }),
-      el('p', { class: 'note', text: t('settings.rotateNote') }),
+      el('p', { class: 'hint', text: t('settings.rotateNote') }),
     ]),
   ];
 }
@@ -1298,47 +1417,109 @@ function renderSettings() {
 function renderEmulator() {
   const em = emulator();
   const pr = emulatorPrinter();
-  const ctx = engine?.instance?.ctx || {};
+  const inst = engine?.instance;
+  const ctx = inst?.ctx || {};
+  const stateName = inst?.state || '';
   const order = ctx.orderId ? coordinator.order(ctx.orderId) : null;
+  const s = coordinator.state;
   const scan = (code) => { if (!em) { toast(t('emu.noScanner')); return; } em.scan(code); };
   const btn = (label, code, cls = '') => el('button', { class: `chip ${cls}`, type: 'button', title: code.replace(/\x1d/g, '␝'), onclick: () => scan(code), text: label });
   const kiz = demoKiz();
-  const tokens = el('div', { class: 'chips' });
-  (async () => {
-    if (!orgKey) return;
-    for (const name of ['REPRINT', 'SUSPEND', 'END_SHIFT', 'LOGOUT']) tokens.append(btn(t(`command.${name}`), await commandToken(cfg.org, orgKey, name), 'chip--cmd'));
-    tokens.append(btn('REPRINT (текст)', 'REPRINT', 'chip--bad'));
-    for (const u of cfg.users) tokens.append(btn(`🪪 ${u.name}`, await cardToken(cfg.org, orgKey, u), 'chip--card'));
-  })();
-  const stickers = Object.values(coordinator.state.orders).filter((o) => o.sticker && ['leased', 'assembled', 'in_supply', 'cancelled', 'review'].includes(o.status)).slice(0, 8);
-  const label = ui.lastLabel;
+  const cisOf = (code) => code.split('\x1d')[0];
+  const usedCis = new Set(Object.values(s.marking).filter((m) => m.status !== 'quarantine').map((m) => m.cis));
+  const freeKiz = (p) => kiz.filter((k) => k.product === p.barcode && k.status === 'ok' && !usedCis.has(cisOf(k.code)));
+  const productLabel = (p) => `${productName(p)}, ${productColor(p)}`;
+  const openProducts = DEMO_PRODUCTS.filter((p) => Object.values(s.orders).some((o) => o.status === 'new' && o.items.some((it) => it.barcode === p.barcode)));
+  const tokenChip = (label, make, cls) => {
+    const b = el('button', { class: `chip ${cls}`, type: 'button', text: label });
+    make().then((code) => { b.title = code; b.onclick = () => scan(code); });
+    return b;
+  };
+  const card = (u) => tokenChip(`🪪 ${u.name} · ${t(`role.${u.role}`)}`, () => cardToken(cfg.org, orgKey, u), 'chip--card');
+  const cmd = (name, cls = 'chip--cmd') => tokenChip(t(`command.${name}`), () => commandToken(cfg.org, orgKey, name), cls);
+
+  // Что сканировать сейчас — по текущему шагу процесса.
+  let title = null;
+  let now = [];
+  let wrong = [];
+  if (view !== 'operator') {
+    title = t('emu.now.login');
+    now = cfg.users.map(card);
+  } else if (['await_product', 'no_order', 'cancelled_before_print'].includes(stateName)) {
+    title = t('emu.now.product');
+    now = openProducts.map((p) => btn(productLabel(p), p.barcode, 'chip--go'));
+    const firstKiz = kiz.find((k) => k.status === 'ok');
+    if (firstKiz) wrong.push(btn(t('emu.wrong.kizFirst'), firstKiz.code, 'chip--bad'));
+  } else if (['await_item'].includes(stateName) && order) {
+    title = t('emu.now.item');
+    now = order.items.filter((it) => it.done < it.qty).map((it) => btn(productLabel(it.product), it.barcode, 'chip--go'));
+    const foreign = DEMO_PRODUCTS.find((p) => !order.items.some((it) => it.barcode === p.barcode));
+    if (foreign) wrong.push(btn(t('emu.wrong.notInOrder', { name: productName(foreign) }), foreign.barcode, 'chip--bad'));
+  } else if (['await_kiz', 'kiz_quarantine', 'kiz_unavailable'].includes(stateName) && order) {
+    const unit = order.units.find((u) => !u.kizId && s.products[u.barcode]?.marked);
+    const p = unit && DEMO_PRODUCTS.find((x) => x.barcode === unit.barcode);
+    title = p ? t('emu.now.kiz', { name: productLabel(p) }) : t('emu.now.kizAny');
+    if (p) {
+      now = freeKiz(p).slice(0, 3).map((k, i) => btn(t('emu.kizN', { n: i + 1 }), k.code, 'chip--go'));
+      const other = DEMO_PRODUCTS.find((x) => x.marked && x.gtin !== p.gtin);
+      if (other && freeKiz(other)[0]) wrong.push(btn(t('emu.wrong.otherGtin', { name: productLabel(other) }), freeKiz(other)[0].code, 'chip--bad'));
+      const used = kiz.find((k) => k.product === p.barcode && usedCis.has(cisOf(k.code)));
+      if (used) wrong.push(btn(t('emu.wrong.usedKiz'), used.code, 'chip--bad'));
+      for (const k of kiz.filter((x) => x.product === p.barcode && x.status !== 'ok')) wrong.push(btn(t(`emu.wrong.${k.status}`), k.code, 'chip--bad'));
+      wrong.push(btn(t('emu.wrong.productInstead'), p.barcode, 'chip--bad'));
+    }
+  } else if (['verify_label', 'supervisor_needed', 'cancelled_after_print'].includes(stateName) && order?.stickerCode) {
+    title = t('emu.now.label');
+    now = [btn(t('emu.thisLabel', { id: order.externalId }), order.stickerCode, 'chip--go')];
+    if (stateName === 'verify_label') now.push(cmd('REPRINT'));
+    const other = Object.values(s.orders).find((o) => o.id !== order.id && o.sticker);
+    if (other) wrong.push(btn(t('emu.wrong.otherLabel', { id: other.externalId }), other.sticker.code, 'chip--bad'));
+    wrong.push(tokenChip(t('emu.wrong.plainReprint'), async () => 'REPRINT', 'chip--bad'));
+  } else if (stateName === 'printer_error') {
+    title = t('emu.now.printer');
+    if (pr) now = [el('button', { class: 'chip chip--go', type: 'button', onclick: () => { pr.setMode('ok'); pr.plug(true); updateDeviceState(); }, text: t('emu.fixPrinter') })];
+  }
+  if (inst && engine.state?.requires === 'supervisor') {
+    title = t('emu.now.supervisor');
+    now = cfg.users.filter((u) => roleRank[u.role] >= 2).map(card);
+  }
+
+  const last = ui.labels[0];
+  const stickers = Object.values(s.orders).filter((o) => o.sticker && ['leased', 'assembled', 'in_supply', 'cancelled', 'review'].includes(o.status)).slice(0, 8);
+  const pc = cfg.workstation.printerConfig;
   return el('div', { class: 'emu' }, [
     el('header', { class: 'emu__head' }, [icon('flask', 18), el('b', { text: t('emu.title') }), el('button', { class: 'icon-btn', type: 'button', 'aria-label': t('common.close'), onclick: () => { emulatorOpen = false; render(); } }, icon('close', 16))]),
     el('p', { class: 'emu__note', text: t('emu.note') }),
-    el('h4', { text: t('emu.products') }),
-    el('div', { class: 'chips' }, DEMO_PRODUCTS.map((p) => btn(`${productName(p)}, ${productColor(p)}${p.marked ? ' · Ⓜ' : ''}`, p.barcode))),
-    el('h4', { text: t('emu.kiz') }),
-    el('div', { class: 'chips' }, (order ? order.items.map((it) => it.product).filter((p) => p?.marked) : DEMO_PRODUCTS.filter((p) => p.marked).slice(0, 2)).flatMap((p) => {
-      const list = kiz.filter((k) => k.product === p.barcode);
-      return list.slice(0, 4).map((k, i) => btn(`${productName(p).split(' ')[0]} #${i + 1}${k.status !== 'ok' ? ` (${t(`emu.kiz.${k.status}`)})` : ''}`, k.code, k.status !== 'ok' ? 'chip--bad' : 'chip--kiz'));
-    }).concat(order ? kiz.filter((k) => k.status !== 'ok' && order.items.some((it) => it.barcode === k.product)).map((k) => btn(t(`emu.kiz.${k.status}`), k.code, 'chip--bad')) : [])),
-    el('h4', { text: t('emu.stickers') }),
-    el('div', { class: 'chips' }, stickers.length ? stickers.map((o) => btn(`${o.marketplace === 'wb' ? 'WB' : 'Ozon'} ${o.externalId.slice(-6)}${o.id === ctx.orderId ? ' ◀' : ''}`, o.sticker.code, o.id === ctx.orderId ? 'chip--label' : '')) : el('span', { class: 'muted', text: '—' })),
-    el('h4', { text: t('emu.service') }),
-    tokens,
-    el('h4', { text: t('emu.hardware') }),
-    el('div', { class: 'chips' }, [
-      em && el('button', { class: 'chip', type: 'button', onclick: () => { em.plug(!em.connected); }, text: em.connected ? t('emu.unplugScanner') : t('emu.plugScanner') }),
-      pr && el('button', { class: 'chip', type: 'button', onclick: () => { pr.plug(!pr.connected); }, text: pr.connected ? t('emu.unplugPrinter') : t('emu.plugPrinter') }),
-      pr && el('select', { class: 'chip', onchange: (e) => { pr.setMode(e.target.value); updateDeviceState(); } }, ['ok', 'offline', 'hang', 'lost'].map((m) => el('option', { value: m, selected: pr.mode === m, text: t(`emu.printer.${m}`) }))),
-      el('button', { class: 'chip', type: 'button', onclick: () => { demoChecker.setOnline(!demoCheckerOnline); demoCheckerOnline = !demoCheckerOnline; render(); }, text: demoCheckerOnline ? t('emu.gismtOff') : t('emu.gismtOn') }),
-      order && el('button', { class: 'chip chip--bad', type: 'button', onclick: async () => { await coordinator.cancelOrder(order.id); }, text: t('emu.cancelOrder') }),
+    title && el('section', { class: 'emu__now' }, [
+      el('h4', { text: t('emu.nowTitle') }),
+      el('p', { class: 'emu__task', text: title }),
+      el('div', { class: 'chips' }, now.length ? now : el('span', { class: 'muted', text: '—' })),
     ]),
-    label && el('h4', { text: t('emu.lastLabel') }),
-    label && el('div', { class: 'paper' }, label.image ? el('img', { src: label.image, alt: '' }) : [
-      el('b', { text: label.title }),
-      ...(label.lines || []).map((l) => el('span', { text: l })),
-      el('div', { class: 'code__svg', html: code128(label.code, { height: 40, module: 1.4 }) }),
+    wrong.length ? el('section', { class: 'emu__sec' }, [el('h4', { text: t('emu.mistakes') }), el('div', { class: 'chips' }, wrong)]) : null,
+    pr && el('section', { class: 'emu__sec' }, [
+      el('h4', { text: t('emu.printer') }),
+      last ? labelPaper(last) : el('div', { class: 'paper paper--empty', text: t('emu.noLabels') }),
+      el('p', { class: 'emu__meta', text: last
+        ? `${last.out ? t('emu.labelOut') : t('emu.labelLost')} · ${fmtTime(last.at)} · ${t('emu.jobs', { n: pr.jobs.length })}`
+        : t('emu.printerSize', { w: pc.widthMm, h: pc.heightMm, dpi: pc.dpi }) }),
+      ui.labels.length > 1 ? el('div', { class: 'thumbs' }, ui.labels.slice(1, 5).map((l) => labelPaper(l))) : null,
+    ]),
+    el('details', { class: 'emu__more', open: !!ui.emuMore, ontoggle: (e) => { ui.emuMore = e.target.open; } }, [
+      el('summary', { text: t('emu.more') }),
+      el('h4', { text: t('emu.products') }),
+      el('div', { class: 'chips' }, DEMO_PRODUCTS.map((p) => btn(`${productLabel(p)}${p.marked ? ' · Ⓜ' : ''}`, p.barcode))),
+      el('h4', { text: t('emu.stickers') }),
+      el('div', { class: 'chips' }, stickers.length ? stickers.map((o) => btn(`${o.marketplace === 'wb' ? 'WB' : 'Ozon'} ${o.externalId}`, o.sticker.code)) : el('span', { class: 'muted', text: t('emu.noStickers') })),
+      el('h4', { text: t('emu.service') }),
+      el('div', { class: 'chips' }, [...['REPRINT', 'SUSPEND', 'END_SHIFT', 'LOGOUT'].map((n) => cmd(n)), ...cfg.users.map(card)]),
+      el('h4', { text: t('emu.hardware') }),
+      el('div', { class: 'chips' }, [
+        em && el('button', { class: 'chip', type: 'button', onclick: () => { em.plug(!em.connected); }, text: em.connected ? t('emu.unplugScanner') : t('emu.plugScanner') }),
+        pr && el('button', { class: 'chip', type: 'button', onclick: () => { pr.plug(!pr.connected); }, text: pr.connected ? t('emu.unplugPrinter') : t('emu.plugPrinter') }),
+        pr && el('select', { class: 'chip', 'aria-label': t('emu.printer'), onchange: (e) => { pr.setMode(e.target.value); updateDeviceState(); } }, ['ok', 'offline', 'hang', 'lost'].map((m) => el('option', { value: m, selected: pr.mode === m, text: t(`emu.printer.${m}`) }))),
+        el('button', { class: `chip${demoCheckerOnline ? '' : ' chip--bad'}`, type: 'button', onclick: () => { demoCheckerOnline = !demoCheckerOnline; demoChecker.setOnline(demoCheckerOnline); render(); }, text: demoCheckerOnline ? t('emu.gismtOff') : t('emu.gismtOn') }),
+        order && el('button', { class: 'chip chip--bad', type: 'button', onclick: async () => { await coordinator.cancelOrder(order.id); }, text: t('emu.cancelOrder') }),
+      ]),
     ]),
   ]);
 }
