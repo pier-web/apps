@@ -214,7 +214,7 @@ html.in-pier[data-os="mac"] .list__bar { padding-top: max(14px, calc(var(--tb) +
 .list__tools { display: flex; align-items: center; gap: 6px; }
 .search {
   --app-region: no-drag;
-  flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px;
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 30px; margin: 0; padding: 0 8px;
   border-radius: 8px; background: var(--fill); color: var(--fg-3);
 }
 .search:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent); }
