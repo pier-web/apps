@@ -259,13 +259,14 @@ const versionOf = async (file) => createHash('sha256').update(await readFile(fil
 
 /**
  * Приложения в подпапках src/ (src/manifest/ — Manifest Editor, src/calculator/ —
- * Calculator, src/passwords/ — Passwords, src/media-server/ — Media Server): метка версии, как у витрины, — у ссылок
+ * Calculator, src/passwords/ — Passwords, src/media-server/ — Media Server, src/packplace/ —
+ * Packplace): метка версии, как у витрины, — у ссылок
  * на .css/.js в index.html и
  * у import в модулях,
  * иначе часовой кэш отдал бы новый app.js со старым lint.js.
  */
 async function versionApps() {
-  for (const dir of ['manifest', 'calculator', 'passwords', 'media-server']) {
+  for (const dir of ['manifest', 'calculator', 'passwords', 'media-server', 'packplace']) {
     const srcDir = path.join(SRC, dir);
     const outDir = path.join(OUT, dir);
     // Своим файлам — одна метка на всю папку: import тянет import, и метка по

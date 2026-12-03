@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1c8a73"/>
+      <stop offset="1" stop-color="#0b4a3e"/>
+    </linearGradient>
+    <linearGradient id="lid" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f7e2b8"/>
+      <stop offset="1" stop-color="#e3bf7c"/>
+    </linearGradient>
+    <linearGradient id="side" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d9ab5f"/>
+      <stop offset="1" stop-color="#b8853a"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff5a4e" stop-opacity="0"/>
+      <stop offset="0.15" stop-color="#ff5a4e"/>
+      <stop offset="0.85" stop-color="#ff5a4e"/>
+      <stop offset="1" stop-color="#ff5a4e" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="229" fill="url(#bg)"/>
+  <!-- коробка -->
+  <path d="M512 250 L790 380 L512 510 L234 380 Z" fill="url(#lid)"/>
+  <path d="M234 380 L512 510 L512 806 L234 676 Z" fill="url(#side)"/>
+  <path d="M790 380 L512 510 L512 806 L790 676 Z" fill="#c9954a"/>
+  <!-- стикер со штрихкодом -->
+  <path d="M560 560 L740 476 L740 640 L560 724 Z" fill="#ffffff"/>
+  <g fill="#1d1d1f">
+    <path d="M582 572 l10 -4.7 v116 l-10 4.7 z"/>
+    <path d="M602 562.7 l5 -2.3 v116 l-5 2.3 z"/>
+    <path d="M616 556 l14 -6.5 v116 l-14 6.5 z"/>
+    <path d="M638 545.8 l5 -2.3 v116 l-5 2.3 z"/>
+    <path d="M652 539.2 l10 -4.7 v116 l-10 4.7 z"/>
+    <path d="M671 530.4 l5 -2.3 v116 l-5 2.3 z"/>
+    <path d="M686 523.4 l14 -6.5 v116 l-14 6.5 z"/>
+    <path d="M708 513.1 l5 -2.3 v116 l-5 2.3 z"/>
+  </g>
+  <!-- луч сканера -->
+  <rect x="150" y="602" width="724" height="16" rx="8" fill="url(#beam)" transform="rotate(-25 512 610)"/>
+  <!-- галочка -->
+  <circle cx="770" cy="270" r="96" fill="#ffffff"/>
+  <path d="M722 270 l34 34 l64 -68" fill="none" stroke="#1a7f37" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

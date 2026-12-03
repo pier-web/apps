@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Packplace</title>
+<meta name="description" content="A packing station for Wildberries and Ozon FBS orders: the scanner leads the packer through item, marking code and label, and blocks mistakes before they ship.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Packplace">
+<meta property="og:description" content="Pack FBS orders with a scanner only: right item, right marking code, right label.">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1e1e20" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://apps.bythe.net/packplace/">
+<!-- Токены и темы систем — общие с магазином (../app.css); ../boot.js до
+     отрисовки ставит data-os и метку «внутри Pier». -->
+<link rel="stylesheet" href="../app.css">
+<link rel="stylesheet" href="app.css">
+<script src="../boot.js"></script>
+</head>
+<body>
+<div id="app" class="app"><div class="loading" aria-hidden="true"></div></div>
+<aside id="emulator" class="drawer" hidden></aside>
+<dialog id="dialog" class="dialog"></dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<noscript><p class="noscript">Packplace needs JavaScript.</p></noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

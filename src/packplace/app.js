@@ -1,0 +1,1399 @@
+// Packplace — интерфейс рабочего места. Ядро (engine.js и др.) и модуль FBS
+// (marketplace.js, workflows.js) живут без DOM; здесь — сборка рабочего места:
+// хранилище, координатор, устройства, вход операторов, экран оператора,
+// консоль старшего и администратора, эмуляторы.
+//
+// Правило экрана оператора (ТЗ 5.1): одна инструкция крупно, состояние ещё и
+// цветом фона, звук по результату проверки. Штатная сборка — без мыши и
+// клавиатуры: всё, что оператору нужно, делается сканером.
+
+import { createEngine, lastSnapshot } from './engine.js';
+import { validateDefinition } from './validate.js';
+import { openJournal, verifyChain } from './journal.js';
+import { memoryStore, pierStore, idbStore } from './store.js';
+import { openCoordinator } from './coordinator.js';
+import { registry, labelPreparer } from './marketplace.js';
+import { WORKFLOWS } from './workflows.js';
+import { makeEvent } from './events.js';
+import { intake, openMarking, redactEvent } from './intake.js';
+import { COMMANDS, commandToken, cardToken, newOrgKey, randomId, hashPin, checkPin } from './tokens.js';
+import { createTranslator, pseudoCatalog } from './i18n.js';
+import { STRINGS } from './strings.js';
+import { createSound } from './sound.js';
+import { hidPosScanner, serialScanner, keyboardScanner, emulatedScanner } from './scanner.js';
+import { systemQueuePrinter, networkPrinter, emulatedPrinter, toMono, mmToDots, calibrationLabel, compileLabel, DEFAULT_PRINTER } from './printer.js';
+import { svg as code128 } from './code128.js';
+import { displayMarking } from './gs1.js';
+import { demoMarketplace, demoKizChecker, demoKiz, DEMO_PRODUCTS } from './demo.js';
+import { pierHttp } from './http.js';
+import { wildberries } from './wildberries.js';
+import { ozon } from './ozon.js';
+import { signIn, kizChecker, GISMT } from './chestnyznak.js';
+import { launchApp, canInstallApp, PIER_DOWNLOAD_URL } from '../pier-launch.js';
+
+const epwa = window.epwa;
+const root = document.documentElement;
+const params = new URLSearchParams(location.search);
+const DEMO = params.has('demo');
+const MANIFEST_URL = new URL('manifest.webmanifest', location.href).href;
+const $ = (id) => document.getElementById(id);
+
+// ---------- Строки ----------
+const wantsRu = (navigator.language || '').toLowerCase().startsWith('ru');
+const deviceLang = ['en', 'ru', 'pseudo'].includes(params.get('lang')) ? params.get('lang') : (localStorage.getItem('packplace.lang') || (wantsRu ? 'ru' : 'en'));
+const catalogs = { ...STRINGS, pseudo: pseudoCatalog(STRINGS.en) };
+let t = createTranslator(catalogs, [deviceLang]);
+let tp = (key) => key;
+
+function setLanguage(lang) {
+  const org = cfg?.org?.lang || 'en';
+  t = createTranslator(catalogs, [lang, org]);
+  const def = WORKFLOWS['fbs-packing'];
+  const msgs = { ...def.messages, pseudo: pseudoCatalog(def.messages.en) };
+  tp = createTranslator(msgs, [lang, org]);
+  root.lang = lang === 'pseudo' ? 'en' : lang;
+  document.title = t('app.title');
+}
+
+// ---------- Мелочи DOM ----------
+function el(tag, props = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value == null || value === false) continue;
+    if (key === 'class') node.className = value;
+    else if (key === 'text') node.textContent = value;
+    else if (key === 'html') node.innerHTML = value; // только для SVG, собранного code128.js
+    else if (key === 'value') node.value = value;
+    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else if (key === 'dataset') Object.assign(node.dataset, value);
+    else node.setAttribute(key, value === true ? '' : value);
+  }
+  for (const child of [].concat(children)) if (child != null && child !== false) node.append(child);
+  return node;
+}
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const ICONS = {
+  product: ['M4 8l8-4 8 4v8l-8 4-8-4z', 'M4 8l8 4 8-4', 'M12 12v8'],
+  kiz: ['M4 4h6v6H4z', 'M14 4h6v6h-6z', 'M4 14h6v6H4z', 'M14 14h2v2h-2z', 'M18 14h2v2h-2z', 'M14 18h2v2h-2z', 'M18 18h2v2h-2z'],
+  label: ['M4 6h12l4 6-4 6H4z', 'M7 10v4', 'M9.5 10v4', 'M12 10v4'],
+  printer: ['M7 9V4h10v5', 'M5 9h14a1 1 0 0 1 1 1v6h-3v4H7v-4H4v-6a1 1 0 0 1 1-1z', 'M9 16h6'],
+  search: ['M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z', 'M15.5 15.5L20 20'],
+  supervisor: ['M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z', 'M5 20a7 7 0 0 1 14 0', 'M17 4l1.5 1.5L21 3'],
+  noOrder: ['M5 5l14 14', 'M4 8l8-4 8 4v8l-8 4-8-4z'],
+  quarantine: ['M12 3l8 4v5c0 4.4-3.4 8-8 9-4.6-1-8-4.6-8-9V7z', 'M9 9l6 6', 'M15 9l-6 6'],
+  cancelled: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M8 8l8 8'],
+  offline: ['M3 9a14 14 0 0 1 18 0', 'M6.5 12.5a9 9 0 0 1 11 0', 'M10 16a4 4 0 0 1 4 0', 'M12 19.5v.01', 'M4 4l16 16'],
+  done: ['M5 12.5l4.5 4.5L19 7.5'],
+  scanner: ['M6 4h6l2 6H8z', 'M8 10l-2 10h5l2-10', 'M15 6h5', 'M15 9h5', 'M15 12h4'],
+  wifi: ['M3 9a14 14 0 0 1 18 0', 'M6.5 12.5a9 9 0 0 1 11 0', 'M10 16a4 4 0 0 1 4 0', 'M12 19.5v.01'],
+  lock: ['M6 11h12v9H6z', 'M8.5 11V8a3.5 3.5 0 0 1 7 0v3'],
+  gear: ['M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z', 'M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.5 7.5 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 2.6-1.5l2.4 1 2-3.4z'],
+  flask: ['M9 3h6', 'M10 3v6l-5 9a1.5 1.5 0 0 0 1.3 2.2h11.4A1.5 1.5 0 0 0 19 18l-5-9V3', 'M7.5 14h9'],
+  close: ['M6 6l12 12', 'M18 6L6 18'],
+  box: ['M3 7l9-4 9 4-9 4z', 'M3 7v10l9 4 9-4V7', 'M12 11v10'],
+};
+function icon(name, size = 20) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: size, height: size, 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.7', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) svg.setAttribute(k, v);
+  for (const d of ICONS[name] || ICONS.product) {
+    const p = document.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', d);
+    svg.append(p);
+  }
+  return svg;
+}
+const fmtTime = (ms) => new Intl.DateTimeFormat(t.lang === 'pseudo' ? 'en' : t.lang, { hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+const fmtDateTime = (ms) => new Intl.DateTimeFormat(t.lang === 'pseudo' ? 'en' : t.lang, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+const reasonText = (code, values) => (code && t.has(`reason.${code}`) ? t(`reason.${code}`, values || {}) : code ? t('reason.generic', { code }) : '');
+
+let toastTimer = null;
+function toast(text) {
+  const node = $('toast');
+  node.textContent = text;
+  node.classList.add('is-on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => node.classList.remove('is-on'), 3200);
+}
+
+// ---------- Состояние рабочего места ----------
+const store = epwa ? pierStore(epwa) : DEMO ? memoryStore() : idbStore();
+let cfg = null;              // конфигурация организации и места (документ 'config')
+let orgKey = null;           // ключ организации для служебных штрихкодов
+let coordinator = null;
+let marking = null;
+let journal = null;
+let engine = null;
+let shift = null;
+let session = null;          // { user, at } — вошедший оператор
+let supervisor = null;       // { user, until } — карта старшего на время
+let view = 'boot';
+let consoleTab = params.get('tab') || 'orders';
+let emulatorOpen = params.get('emulator') === '0' ? false : DEMO || params.has('emulator');
+const ui = {
+  flash: null,               // 'done' | 'wrong' | null
+  reason: null,
+  reasonParams: null,
+  lastScans: [],
+  rejected: 0,
+  done: 0,
+  pinUser: null,
+  pin: '',
+  calibration: null,         // { code, at } — тестовая этикетка ждёт скана
+  supplyScan: null,          // id поставки в режиме погрузки
+  journalQuery: '',
+  chain: null,
+  lastLabel: null,
+};
+const devices = new Map();   // логическое имя → адаптер ('label-printer')
+const scanners = [];         // все физические сканеры — одно логическое «scanner»
+const deviceState = { scanner: 'none', printer: 'none' };
+const sound = createSound();
+const timers = [];
+let idleTimer = null;
+
+function defaultConfig() {
+  return {
+    version: 1,
+    org: { id: randomId(6), name: '', inn: '', lang: deviceLang === 'ru' ? 'ru' : 'en', languages: ['ru', 'en'], settings: { deferKizCheck: false, idleMinutes: 10, scanWindowMs: 300 } },
+    users: [],
+    workstation: { id: 'WS1', name: '', accepts: 'any', warehouse: null, scanners: [], printer: null, printerConfig: { ...DEFAULT_PRINTER } },
+    integrations: { wb: { enabled: false }, ozon: { enabled: false, clientId: '' }, gismt: { enabled: false, env: 'production' } },
+    demo: false,
+  };
+}
+
+async function saveConfig() { await store.put('config', cfg); }
+
+// ---------- Секреты ----------
+// Ключ организации и токены площадок — в хранилище ОС через Pier (ТЗ 8.3).
+// В браузерной вкладке хранилища ОС нет: ключ лежит в localStorage, и
+// интерфейс честно говорит, что это только для пробы.
+const secrets = {
+  async get(key) {
+    if (epwa?.secrets) { try { return await epwa.secrets.get(key); } catch { return null; } }
+    if (DEMO) return memorySecrets.get(key) ?? null;
+    return localStorage.getItem(`packplace.secret.${key}`);
+  },
+  async set(key, value) {
+    if (epwa?.secrets) return epwa.secrets.set(key, value);
+    if (DEMO) return memorySecrets.set(key, value);
+    localStorage.setItem(`packplace.secret.${key}`, value);
+  },
+  async delete(key) {
+    if (epwa?.secrets) return epwa.secrets.delete(key);
+    if (DEMO) return memorySecrets.delete(key);
+    localStorage.removeItem(`packplace.secret.${key}`);
+  },
+};
+const memorySecrets = new Map();
+
+// ---------- Запуск ----------
+async function boot() {
+  setLanguage(deviceLang);
+  cfg = await store.get('config');
+  if (DEMO && !cfg) cfg = await demoConfig();
+  if (!cfg) { view = 'setup'; render(); return; }
+  orgKey = await secrets.get('org-key');
+  if (!orgKey) { orgKey = newOrgKey(); await secrets.set('org-key', orgKey); }
+  setLanguage(deviceLang);
+
+  coordinator = await openCoordinator({ store, integrations: buildIntegrations(), kizChecker: await buildKizChecker() });
+  await coordinator.update((s) => {
+    s.org = { ...s.org, id: cfg.org.id, name: cfg.org.name, inn: cfg.org.inn, settings: { ...s.org.settings, ...cfg.org.settings } };
+  });
+  if (!coordinator.state.workstations[cfg.workstation.id]) await coordinator.registerWorkstation({ code: null, name: cfg.workstation.name, id: cfg.workstation.id });
+  marking = await openMarking(store);
+  coordinator.subscribe(onCoordinatorEvent);
+
+  await connectDevices();
+  await openShift();
+  await startEngine();
+  startTimers();
+  setupPier();
+  view = 'login';
+  render();
+  try { await coordinator.sync(); } catch { /* интеграции недоступны — Degraded */ }
+  if (DEMO && params.get('as')) {
+    const user = cfg.users.find((u) => u.id === params.get('as'));
+    if (user) await login(user);
+    // ?scan=p3,k3.0,p4 — сценарий сканов для скриншотов: товар N, КИЗ товара N номер i.
+    for (const step of (params.get('scan') || '').split(',').filter(Boolean)) {
+      const m = /^([pk])(\d)(?:\.(\d))?$/.exec(step);
+      const product = m && DEMO_PRODUCTS[Number(m[2]) - 1];
+      if (!product) continue;
+      const code = m[1] === 'p' ? product.barcode : demoKiz().filter((k) => k.product === product.barcode && k.status === 'ok')[Number(m[3] || 0)].code;
+      emulator()?.scan(code);
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  }
+  render();
+}
+
+function buildIntegrations() {
+  const out = {};
+  if (cfg.demo) {
+    out.wb = demoMarketplace('wb');
+    out.ozon = demoMarketplace('ozon');
+    return out;
+  }
+  if (!epwa) return out;
+  const http = pierHttp(epwa);
+  if (cfg.integrations.wb.enabled) {
+    out.wb = lazyAdapter(async () => wildberries({ token: await secrets.get('wb-token'), http, stickerType: cfg.workstation.printerConfig.protocol === 'zpl' ? 'zplv' : 'svg' }));
+  }
+  if (cfg.integrations.ozon.enabled) {
+    out.ozon = lazyAdapter(async () => ozon({ clientId: cfg.integrations.ozon.clientId, apiKey: await secrets.get('ozon-key'), http }));
+  }
+  return out;
+}
+
+/** Адаптер, которому нужен секрет: секрет читается при первом вызове, не при запуске. */
+function lazyAdapter(make) {
+  let real = null;
+  const get = async () => (real ??= await make());
+  const proxy = {};
+  for (const m of ['fetchNewOrders', 'fetchStickers', 'orderStatuses', 'perform', 'reconcile']) proxy[m] = async (...a) => (await get())[m](...a);
+  return proxy;
+}
+
+async function buildKizChecker() {
+  if (cfg.demo) return demoChecker;
+  if (!epwa || !cfg.integrations.gismt.enabled) return null;
+  const base = GISMT[cfg.integrations.gismt.env] || GISMT.production;
+  let token = await secrets.get('gismt-token');
+  return kizChecker({ http: pierHttp(epwa), base, inn: cfg.org.inn, token: () => { if (!token) throw new Error('gismt.noToken'); return token; } });
+}
+const demoChecker = demoKizChecker();
+
+// ---------- Смена и движок ----------
+async function openShift() {
+  shift = await store.get('shift');
+  if (!shift || shift.closed) {
+    shift = { id: `${cfg.workstation.id}-${new Date().toISOString().slice(0, 10)}-${randomId(4)}`, openedAt: Date.now(), workstation: cfg.workstation.id };
+    await store.put('shift', shift);
+  }
+  journal = await openJournal(store, `journal/${shift.id}`);
+  ui.done = journal.records().filter((r) => r.kind !== 'session' && r.to === 'completed' && r.from !== 'completed').length;
+  ui.rejected = journal.records().filter((r) => r.kind === 'rejected').length;
+}
+
+async function startEngine() {
+  const def = WORKFLOWS['fbs-packing'];
+  const reg = registry(workEnv());
+  // Определение, которое не прошло валидатор, не исполняется (ТЗ 3.3).
+  const check = validateDefinition(def, reg, { languages: cfg.org.languages });
+  if (!check.ok) { console.error('workflow rejected', check.errors); throw new Error('workflow.invalid'); }
+  engine = createEngine({
+    definition: def,
+    registry: reg,
+    journal,
+    redact: redactEvent,
+    scanWindowMs: cfg.org.settings.scanWindowMs ?? 300,
+    meta: { workstation: cfg.workstation.id, operator: session?.user.id ?? null, shift: shift.id },
+    hooks: { onSignal, onCommit, onCommand, onError: (e) => console.error(e) },
+  });
+  const active = await store.get('active');
+  const snap = active?.shift === shift.id ? lastSnapshot(journal.records(), active.instance) : null;
+  if (snap && snap.status === 'active') await engine.resume(snap);
+  else await newInstance();
+}
+
+async function newInstance() {
+  const inst = await engine.start({});
+  await store.put('active', { shift: shift.id, instance: inst.id });
+}
+
+function workEnv() {
+  return {
+    coordinator: {
+      // Прокси: координатор создаётся раньше движка, но может пересоздаться при смене настроек.
+      matchAndLease: (a) => coordinator.matchAndLease(a), addItem: (a) => coordinator.addItem(a), attachKiz: (a) => coordinator.attachKiz(a),
+      complete: (a) => coordinator.complete(a), release: (a) => coordinator.release(a), markStickerPrinted: (a) => coordinator.markStickerPrinted(a),
+      order: (id) => coordinator.order(id), sticker: (id) => coordinator.sticker(id),
+    },
+    get workstation() { return { id: cfg.workstation.id, accepts: cfg.workstation.accepts, warehouse: cfg.workstation.warehouse }; },
+    marking: { get: (id) => marking.get(id) },
+    devices,
+    labels: labelPreparer(rasterizeSticker),
+    printerConfig: () => cfg.workstation.printerConfig,
+  };
+}
+
+function onCommit(record, instance) {
+  if (record.to === 'completed' && record.from !== 'completed') ui.done += 1;
+  if (record.kind === 'rejected') ui.rejected += 1;
+  if (instance.status === 'done') {
+    // Следующий заказ — новый экземпляр; «готово» ещё мигает на экране.
+    setTimeout(() => { if (engine.instance?.status === 'done') newInstance().then(render); }, 50);
+  }
+  if (record.seq % 10 === 0) coordinator.acceptHead({ workstation: cfg.workstation.id, shift: shift.id, hash: record.hash, count: record.seq }).catch(() => {});
+  render();
+}
+
+function onSignal({ signal, reason, params: p }) {
+  if (signal === 'accepted') { sound.play('accepted'); ui.flash = null; ui.reason = null; }
+  if (signal === 'done') { sound.play('done'); ui.flash = 'done'; ui.reason = null; setTimeout(() => { if (ui.flash === 'done') { ui.flash = null; render(); } }, 900); }
+  if (signal === 'wrong') { sound.play('wrong'); ui.flash = 'wrong'; ui.reason = reason; ui.reasonParams = p; }
+  if (signal === 'error') { sound.play('error'); ui.reason = reason; ui.reasonParams = p; }
+  if (signal === 'supervisor') { sound.repeat('supervisor'); ui.reason = reason; ui.reasonParams = p; }
+  else if (signal !== 'wrong') sound.stopRepeat();
+  render();
+}
+
+async function onCommand(command) {
+  if (command === 'SUSPEND' || command === 'LOGOUT') return logout(command === 'SUSPEND' ? 'suspend' : 'logout');
+  if (command === 'END_SHIFT') return endShift();
+}
+
+async function onCoordinatorEvent(e) {
+  if (e.type === 'order.cancelled' && e.orderId === engine?.instance?.ctx?.orderId) {
+    engine.dispatch(makeEvent('order.cancelled', { source: 'coordinator', workstation: cfg.workstation.id, payload: e }));
+  }
+  if (e.type === 'changed' || e.type === 'synced') scheduleRender();
+}
+
+let renderQueued = false;
+function scheduleRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => { renderQueued = false; render(); });
+}
+
+function startTimers() {
+  // Аренда продлевается фоном, пока идёт сборка (ТЗ 6.2).
+  timers.push(setInterval(() => {
+    const ctx = engine?.instance?.ctx;
+    if (ctx?.leaseId && engine.instance.status === 'active') coordinator.renew({ leaseId: ctx.leaseId }).catch(() => {});
+  }, 2 * 60 * 1000));
+  timers.push(setInterval(() => coordinator.expireLeases().catch(() => {}), 30 * 1000));
+  timers.push(setInterval(() => coordinator.sync().catch(() => {}), cfg.demo ? 20 * 1000 : 60 * 1000));
+  timers.push(setInterval(() => { if (supervisor && supervisor.until < Date.now()) { supervisor = null; render(); } }, 5000));
+}
+
+function touchIdle() {
+  clearTimeout(idleTimer);
+  if (!session) return;
+  const minutes = cfg.org.settings.idleMinutes || 10;
+  idleTimer = setTimeout(() => logout('idle'), minutes * 60 * 1000);
+}
+
+// ---------- Вход ----------
+async function login(user, how = 'card') {
+  sound.unlock();
+  const switching = session && session.user.id !== user.id;
+  session = { user, at: Date.now() };
+  setLanguage(user.lang || cfg.org.lang);
+  engine?.setMeta({ operator: user.id });
+  await journal.append({ kind: 'session', action: switching ? 'switch' : 'login', how, user: user.id, role: user.role, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
+  view = user.role === 'operator' ? 'operator' : (view === 'operator' ? 'operator' : 'console');
+  ui.pin = '';
+  ui.pinUser = null;
+  touchIdle();
+  render();
+}
+
+async function logout(reason = 'logout') {
+  if (session) await journal.append({ kind: 'session', action: reason, user: session.user.id, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
+  session = null;
+  supervisor = null;
+  sound.stopRepeat();
+  setLanguage(deviceLang);
+  view = 'login';
+  render();
+}
+
+async function endShift() {
+  if (engine.instance?.state !== 'await_product') { toast(t('shift.endOnlyIdle')); return; }
+  await journal.append({ kind: 'session', action: 'endShift', user: session?.user.id ?? null, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
+  await coordinator.acceptHead({ workstation: cfg.workstation.id, shift: shift.id, hash: journal.head, count: journal.seq }).catch(() => {});
+  shift.closed = Date.now();
+  await store.put('shift', shift);
+  engine.stop();
+  await openShift();
+  await startEngine();
+  await logout('endShift');
+  toast(t('shift.ended'));
+}
+
+const roleRank = { operator: 1, signer: 1, auditor: 1, supervisor: 2, admin: 3, owner: 4 };
+const can = (perm) => {
+  const role = session?.user.role;
+  if (!role) return false;
+  const table = {
+    console: ['supervisor', 'admin', 'owner', 'auditor', 'signer'],
+    orders: ['supervisor', 'admin', 'owner'],
+    journal: ['supervisor', 'admin', 'owner', 'auditor'],
+    devices: ['admin', 'owner'],
+    sheet: ['admin', 'owner'],
+    users: ['admin', 'owner'],
+    integrations: ['owner', 'admin', 'signer'],
+    settings: ['admin', 'owner'],
+    pack: ['operator', 'supervisor', 'admin', 'owner'],
+  };
+  return (table[perm] || []).includes(role);
+};
+
+// ---------- Сканы ----------
+async function onScan(payload, adapter) {
+  touchIdle();
+  const taken = await intake(payload, { org: cfg.org, orgKey, marking, isStickerCode: (c) => coordinator.isStickerCode(c) });
+  remember(taken, payload);
+  // Калибровка: скан тестовой этикетки подтверждает сканер, принтер и смещение одним движением (ТЗ 5.3).
+  if (ui.calibration && taken.payload?.code === ui.calibration.code) {
+    ui.calibration = { ...ui.calibration, ok: true };
+    sound.play('done');
+    toast(t('devices.calibrationOk'));
+    render();
+    return;
+  }
+  if (taken.type === 'operator.card') return onCard(taken.payload);
+  if (taken.type === 'scan.rejected') return rejectLocal(taken.payload.reason);
+  if (!session) return rejectLocal('session.loginFirst');
+  if (view === 'console' && ui.supplyScan) return supplyScan(taken.payload?.code);
+  if (view !== 'operator') return;
+  if (taken.type === 'operator.command') {
+    if (taken.payload.command === 'LOGOUT' && !engine.state?.commands?.includes('LOGOUT')) return logout('logout');
+    taken.payload.role = supervisor && supervisor.until > Date.now() ? 'supervisor' : 'operator';
+    taken.payload.actor = supervisor?.user.id || session.user.id;
+  }
+  if (!adapter?.kizAllowed && taken.payload?.kind === 'kiz' && !taken.payload.kizError) taken.payload.kizError = 'kiz.keyboardForbidden';
+  engine.dispatch(makeEvent(taken.type, { source: 'scanner', workstation: cfg.workstation.id, payload: taken.payload }));
+}
+
+function remember(taken, payload) {
+  const code = taken.payload?.code || payload.code || '';
+  const kind = taken.type === 'operator.command' ? 'command' : taken.type === 'operator.card' ? 'card' : taken.payload?.kind || 'other';
+  const shown = kind === 'kiz' ? displayMarking(code) : kind === 'command' ? taken.payload.command : kind === 'card' ? t('scan.card') : code;
+  ui.lastScans.unshift({ at: Date.now(), kind, text: shown });
+  ui.lastScans.length = Math.min(ui.lastScans.length, 6);
+}
+
+function rejectLocal(reason) {
+  sound.play('wrong');
+  ui.flash = 'wrong';
+  ui.reason = reason;
+  ui.reasonParams = null;
+  render();
+}
+
+async function onCard({ userId, version }) {
+  const user = cfg.users.find((u) => u.id === userId);
+  if (!user) return rejectLocal('card.unknown');
+  if (Number(user.cardVersion || 1) !== version) return rejectLocal('card.revoked');
+  // Карта старшего во время сборки — полномочия старшего на минуту, оператор остаётся.
+  if (session && view === 'operator' && roleRank[user.role] >= 2 && session.user.id !== user.id) {
+    supervisor = { user, until: Date.now() + 60 * 1000 };
+    await journal.append({ kind: 'session', action: 'supervisor', user: user.id, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
+    sound.stopRepeat();
+    sound.play('accepted');
+    render();
+    return;
+  }
+  if (session?.user.id === user.id) return;
+  return login(user, 'card');
+}
+
+async function supervisorCommand(command) {
+  if (!supervisor) return;
+  engine.dispatch(makeEvent('operator.command', { source: 'screen', workstation: cfg.workstation.id, payload: { command, role: 'supervisor', actor: supervisor.user.id } }));
+  supervisor.until = Date.now() + 60 * 1000;
+}
+
+async function supplyScan(code) {
+  try {
+    const r = await coordinator.scanForSupply(ui.supplyScan, code);
+    sound.play('accepted');
+    toast(t('supply.scanned', { n: r.scanned, total: r.total }));
+  } catch (error) {
+    rejectLocal(error.code);
+    toast(reasonText(error.code, error.params));
+  }
+  render();
+}
+
+// ---------- Устройства ----------
+async function connectDevices() {
+  for (const s of scanners.splice(0)) await s.disconnect().catch(() => {});
+  const want = cfg.workstation.scanners.length ? cfg.workstation.scanners : (cfg.demo || !epwa ? [{ kind: 'emulator' }, { kind: 'keyboard' }] : [{ kind: 'keyboard' }]);
+  for (const spec of want) {
+    const adapter = await scannerFrom(spec);
+    if (!adapter) continue;
+    adapter.subscribe((e) => {
+      if (e.type === 'barcode.scanned') onScan(e.payload, adapter);
+      else if (e.type === 'scan.rejected') rejectLocal(e.payload.reason);
+      else if (e.type === 'device.connected' || e.type === 'device.disconnected') updateDeviceState();
+    });
+    try { await adapter.connect(); } catch (error) { console.warn('scanner', spec, error); }
+    scanners.push(adapter);
+  }
+  const printer = await printerFrom(cfg.workstation.printer || (cfg.demo || !epwa ? { kind: 'emulator' } : null));
+  devices.delete('label-printer');
+  if (printer) {
+    devices.set('label-printer', printer);
+    printer.subscribe((e) => {
+      if (e.type === 'printer.job') { ui.lastLabel = e.job.preview; render(); }
+      if (e.type === 'device.connected' || e.type === 'device.disconnected') {
+        updateDeviceState();
+        engine?.dispatch(makeEvent(e.type, { source: 'label-printer', workstation: cfg.workstation.id, payload: {} }));
+      }
+    });
+    try { await printer.connect(); } catch { /* статус покажет «не подключён» */ }
+  }
+  await updateDeviceState();
+}
+
+async function scannerFrom(spec) {
+  if (spec.kind === 'emulator') return emulatedScanner();
+  if (spec.kind === 'keyboard') return keyboardScanner(window);
+  if (!epwa) return null;
+  if (spec.kind === 'hid') {
+    const list = await epwa.hid.getDevices().catch(() => []);
+    const dev = list.find((d) => d.id === spec.id) || list.find((d) => d.vendorId === spec.vendorId && d.productId === spec.productId);
+    return dev ? hidPosScanner(epwa, dev, spec.layout) : null;
+  }
+  if (spec.kind === 'serial') {
+    const ports = await epwa.serial.getPorts().catch(() => []);
+    const port = ports.find((p) => p.path === spec.path) || ports.find((p) => p.vendorId === spec.vendorId && p.productId === spec.productId);
+    return port ? serialScanner(epwa, port, { baudRate: spec.baudRate || 9600 }) : null;
+  }
+  return null;
+}
+
+async function printerFrom(spec) {
+  if (!spec) return null;
+  const config = cfg.workstation.printerConfig;
+  if (spec.kind === 'emulator') return emulatedPrinter(config);
+  if (!epwa) return null;
+  if (spec.kind === 'queue') return systemQueuePrinter(epwa, spec.id, config);
+  if (spec.kind === 'tcp') return networkPrinter(epwa, spec.host, spec.port || 9100, config);
+  return null;
+}
+
+async function updateDeviceState() {
+  const real = scanners.filter((s) => s.transport !== 'keyboard');
+  const anyScanner = real.length ? real : scanners;
+  deviceState.scanner = !anyScanner.length ? 'none' : anyScanner.some((s) => s.connected) ? 'ready' : 'disconnected';
+  const p = devices.get('label-printer');
+  deviceState.printer = p ? (await p.getStatus().catch(() => ({ status: 'unknown' }))).status : 'none';
+  if (p?.emulator) deviceState.printer = p.connected && p.mode !== 'offline' ? 'ready' : 'disconnected';
+  scheduleRender();
+}
+
+function emulator() { return scanners.find((s) => s.emulator); }
+function emulatorPrinter() { const p = devices.get('label-printer'); return p?.emulator ? p : null; }
+
+// ---------- Этикетки: растеризация под DPI принтера ----------
+function canvasOf(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#000';
+  return { c, g };
+}
+
+/** Текст в битмап — встроенные шрифты принтера кириллицы не знают (ТЗ 8.5). */
+function textMono(lines, { width, size, weight = 600 }) {
+  const lineH = Math.round(size * 1.25);
+  const { c, g } = canvasOf(width, lineH * lines.length + 2);
+  g.textBaseline = 'top';
+  lines.forEach((line, i) => {
+    g.font = `${i === 0 ? 700 : weight} ${i === 0 ? Math.round(size * 1.2) : size}px "Helvetica Neue", Arial, "Noto Sans", sans-serif`;
+    g.fillText(line, 0, i * lineH, width);
+  });
+  return { mono: toMono(g.getImageData(0, 0, c.width, c.height)), canvas: c };
+}
+
+async function imageFromData(src) {
+  const img = new Image();
+  img.decoding = 'sync';
+  img.src = src;
+  await img.decode();
+  return img;
+}
+
+/**
+ * Стикер площадки → этикетка для принтера: картинка во всю этикетку в точках
+ * принтера, порог без дизеринга. Для 'model' (демо) — свой макет: надпись
+ * растром, штрихкод — командой принтера.
+ */
+async function rasterizeSticker(sticker, config) {
+  const c = { ...DEFAULT_PRINTER, ...config };
+  const w = mmToDots(c.widthMm, c.dpi);
+  const h = mmToDots(c.heightMm, c.dpi);
+  if (sticker.format === 'model') {
+    const m = sticker.model;
+    const text = textMono([m.title, ...m.lines], { width: w - mmToDots(6, c.dpi), size: Math.round(h / 11) });
+    const label = {
+      elements: [
+        { type: 'image', x: mmToDots(3, c.dpi), y: mmToDots(2, c.dpi), mono: text.mono },
+        { type: 'barcode', x: mmToDots(4, c.dpi), y: Math.round(h * 0.52), height: Math.round(h * 0.36), module: c.dpi >= 300 ? 3 : 2, text: m.code },
+      ],
+    };
+    label.preview = { title: m.title, lines: m.lines, code: m.code, marketplace: m.marketplace };
+    return label;
+  }
+  const mime = { png: 'image/png', svg: 'image/svg+xml', pdf: 'application/pdf' }[sticker.format];
+  if (!mime) throw Object.assign(new Error('label.format'), { code: 'label.format', definite: true });
+  let img;
+  try {
+    img = await imageFromData(`data:${mime};base64,${sticker.data}`);
+  } catch {
+    // PDF в <img> умеет только WebKit; в WebView2 этикетку Ozon так не растеризовать (ozon.js).
+    throw Object.assign(new Error('label.unsupported'), { code: sticker.format === 'pdf' ? 'label.pdfUnsupported' : 'label.decode', definite: true });
+  }
+  const { c: canvas, g } = canvasOf(w, h);
+  g.imageSmoothingEnabled = sticker.format !== 'png';
+  g.drawImage(img, 0, 0, w, h);
+  const label = { elements: [{ type: 'image', x: 0, y: 0, mono: toMono(g.getImageData(0, 0, w, h)) }] };
+  label.preview = { image: canvas.toDataURL('image/png'), code: sticker.code };
+  return label;
+}
+
+async function printCalibration() {
+  const printer = devices.get('label-printer');
+  if (!printer) { toast(t('devices.noPrinter')); return; }
+  const code = `TEST${randomId(6)}`;
+  const c = { ...DEFAULT_PRINTER, ...cfg.workstation.printerConfig };
+  const text = textMono([t('devices.testLabelTitle'), `${c.widthMm}×${c.heightMm} мм · ${c.dpi} dpi`], { width: mmToDots(c.widthMm - 6, c.dpi), size: Math.round(mmToDots(c.heightMm, c.dpi) / 12) });
+  const bytes = compileLabel(calibrationLabel(c, code, text.mono), c);
+  ui.calibration = { code, at: Date.now(), ok: false };
+  try {
+    await printer.execute({ kind: 'print', bytes, preview: { title: t('devices.testLabelTitle'), lines: [], code }, jobName: 'Packplace test' });
+    toast(t('devices.testPrinted'));
+  } catch (error) {
+    toast(reasonText(error.code || 'printer.disconnected'));
+  }
+  render();
+}
+
+// ---------- Отрисовка ----------
+function render() {
+  const app = $('app');
+  root.dataset.view = view;
+  if (view === 'boot') return;
+  app.replaceChildren(
+    view === 'setup' ? renderSetup()
+      : view === 'login' ? renderLogin()
+        : view === 'operator' ? renderOperator()
+          : renderConsole(),
+  );
+  const drawer = $('emulator');
+  drawer.hidden = !(emulatorOpen && view !== 'setup' && coordinator);
+  root.classList.toggle('emu-open', !drawer.hidden);
+  if (!drawer.hidden) drawer.replaceChildren(renderEmulator());
+}
+
+function topBar(extra = []) {
+  const configured = cfg.demo || cfg.integrations.wb.enabled || cfg.integrations.ozon.enabled;
+  const integ = Object.values(coordinator?.status.integrations || {});
+  const netState = !navigator.onLine && !cfg.demo ? 'offline' : !configured ? 'none' : integ.includes('degraded') ? 'degraded' : integ.length ? 'ready' : 'unknown';
+  const dot = (name, state, label) => el('span', { class: `dev dev--${state}`, title: label }, [icon(name, 18), el('span', { class: 'dev__label', text: label })]);
+  return el('header', { class: 'bar' }, [
+    el('div', { class: 'bar__brand' }, [el('span', { class: 'bar__logo', 'aria-hidden': 'true' }, icon('box', 18)), el('b', { text: t('app.title') }), el('span', { class: 'bar__ws', text: cfg.workstation.name || cfg.workstation.id })]),
+    el('div', { class: 'bar__devices' }, [
+      dot('scanner', deviceState.scanner, t(`device.scanner.${deviceState.scanner}`)),
+      dot('printer', deviceState.printer === 'unknown' ? 'ready' : deviceState.printer, t(`device.printer.${deviceState.printer}`)),
+      dot('wifi', netState, t(`device.net.${netState}`)),
+    ]),
+    el('div', { class: 'bar__extra' }, extra),
+  ]);
+}
+
+// ----- Первый запуск -----
+function renderSetup() {
+  const form = el('form', { class: 'setup card', onsubmit: async (e) => {
+    e.preventDefault();
+    const data = new FormData(e.target);
+    if (String(data.get('pin')).length < 4) { toast(t('setup.pinShort')); return; }
+    cfg = defaultConfig();
+    cfg.org.name = String(data.get('org')).trim();
+    cfg.org.inn = String(data.get('inn')).trim();
+    cfg.workstation.name = String(data.get('ws')).trim() || 'WS1';
+    const pin = await hashPin(String(data.get('pin')));
+    cfg.users.push({ id: 'U1', name: String(data.get('name')).trim(), role: 'owner', lang: cfg.org.lang, pin, cardVersion: 1 });
+    await saveConfig();
+    await boot();
+  } }, [
+    el('h1', { text: t('setup.title') }),
+    el('p', { class: 'muted', text: t('setup.lead') }),
+    field(t('setup.org'), el('input', { name: 'org', required: true, autocomplete: 'organization' })),
+    field(t('setup.inn'), el('input', { name: 'inn', inputmode: 'numeric', pattern: '\\d{10}|\\d{12}', placeholder: '7700000000' })),
+    field(t('setup.ws'), el('input', { name: 'ws', placeholder: t('setup.wsPlaceholder') })),
+    field(t('setup.name'), el('input', { name: 'name', required: true, autocomplete: 'name' })),
+    field(t('setup.pin'), el('input', { name: 'pin', required: true, inputmode: 'numeric', type: 'password', minlength: 4, autocomplete: 'new-password' })),
+    el('div', { class: 'row' }, [
+      el('button', { class: 'btn btn--primary', type: 'submit', text: t('setup.create') }),
+      el('a', { class: 'btn', href: '?demo', text: t('setup.tryDemo') }),
+    ]),
+    !epwa && el('p', { class: 'note' }, [t('setup.browserNote'), ' ', el('button', { class: 'link', type: 'button', onclick: openInPier, text: t('setup.openInPier') })]),
+  ]);
+  return el('main', { class: 'center' }, form);
+}
+
+function field(label, input, hint) {
+  return el('label', { class: 'field' }, [el('span', { class: 'field__label', text: label }), input, hint && el('span', { class: 'field__hint', text: hint })]);
+}
+
+async function openInPier() {
+  if (await canInstallApp()) launchApp(MANIFEST_URL); else window.open(PIER_DOWNLOAD_URL, '_blank', 'noopener');
+}
+
+// ----- Вход -----
+function renderLogin() {
+  const users = cfg.users.filter((u) => !u.disabled);
+  const pad = ui.pinUser ? el('div', { class: 'pin' }, [
+    el('div', { class: 'pin__who' }, [el('span', { class: 'avatar avatar--lg', text: initials(ui.pinUser.name) }), el('b', { text: ui.pinUser.name })]),
+    el('div', { class: 'pin__dots', 'aria-label': t('login.pin') }, [0, 1, 2, 3, 4, 5].map((i) => el('span', { class: i < ui.pin.length ? 'is-on' : '' }))),
+    el('div', { class: 'pin__keys' }, ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'back', '0', 'ok'].map((k) => el('button', {
+      class: `key${k === 'ok' ? ' key--ok' : ''}`, type: 'button',
+      'aria-label': k === 'back' ? t('login.back') : k === 'ok' ? t('login.enter') : k,
+      text: k === 'back' ? '⌫' : k === 'ok' ? '→' : k,
+      onclick: () => pinKey(k),
+    }))),
+    el('button', { class: 'link', type: 'button', text: t('login.otherUser'), onclick: () => { ui.pinUser = null; ui.pin = ''; render(); } }),
+  ]) : el('div', { class: 'users' }, users.map((u) => el('button', { class: 'user', type: 'button', onclick: () => { ui.pinUser = u; ui.pin = ''; render(); } }, [
+    el('span', { class: 'avatar avatar--lg', text: initials(u.name) }),
+    el('span', { class: 'user__name', text: u.name }),
+    el('span', { class: 'user__role', text: t(`role.${u.role}`) }),
+  ])));
+  return el('div', { class: 'login' }, [
+    topBar(),
+    el('main', { class: `login__main${ui.flash === 'wrong' ? ' is-wrong' : ''}` }, [
+      el('div', { class: 'login__scan' }, [icon('scanner', 64), el('h1', { class: 'prompt', text: t('login.scanCard') }), ui.reason && el('p', { class: 'reason', text: reasonText(ui.reason) })]),
+      el('p', { class: 'login__or', text: t('login.orPin') }),
+      pad,
+    ]),
+    cfg.demo && el('p', { class: 'login__demo', text: t('login.demoHint') }),
+  ]);
+}
+
+const initials = (name) => String(name || '?').split(/\s+/).map((p) => p[0]).join('').slice(0, 2).toUpperCase();
+
+async function pinKey(k) {
+  if (k === 'back') ui.pin = ui.pin.slice(0, -1);
+  else if (k === 'ok') {
+    if (await checkPin(ui.pin, ui.pinUser.pin)) { await login(ui.pinUser, 'pin'); return; }
+    ui.pin = '';
+    rejectLocal('login.badPin');
+    return;
+  } else if (ui.pin.length < 8) ui.pin += k;
+  render();
+}
+
+window.addEventListener('keydown', (e) => {
+  if (view !== 'login' || !ui.pinUser) return;
+  if (/^\d$/.test(e.key)) pinKey(e.key);
+  else if (e.key === 'Backspace') pinKey('back');
+  else if (e.key === 'Enter') pinKey('ok');
+});
+
+// ----- Экран оператора -----
+function renderOperator() {
+  const inst = engine.instance;
+  const state = engine.state || {};
+  const type = state.type || (state.invoke ? 'invoke' : state.effect ? 'effect' : 'wait');
+  const order = inst?.ctx?.orderId ? coordinator.order(inst.ctx.orderId) : null;
+  const tone = ui.flash === 'done' ? 'done' : ui.flash === 'wrong' ? 'wrong' : type === 'error' || deviceState.printer === 'disconnected' || deviceState.scanner === 'disconnected' ? 'warn' : type === 'final' ? 'done' : 'idle';
+  const deviceProblem = deviceState.scanner === 'disconnected' ? 'scanner' : deviceState.printer === 'disconnected' ? 'printer' : null;
+  const prompt = deviceProblem && type !== 'error' ? t(`device.problem.${deviceProblem}`) : tp(state.prompt || 'pack.scanProduct');
+  const remaining = Object.values(coordinator.state.orders).filter((o) => o.status === 'new').length;
+
+  const items = order ? el('ul', { class: 'items' }, order.items.map((it) => {
+    const p = it.product || {};
+    const full = it.done >= it.qty;
+    return el('li', { class: `item${full ? ' is-done' : ''}` }, [
+      el('span', { class: 'item__check' }, full ? icon('done', 22) : el('span', { class: 'item__count', text: `${it.done}/${it.qty}` })),
+      el('span', { class: 'item__name', text: productName(p) }),
+      el('span', { class: 'item__meta', text: [productColor(p), p.size].filter(Boolean).join(' · ') }),
+      p.marked && el('span', { class: 'tag', text: t('pack.marked') }),
+    ]);
+  })) : null;
+
+  const current = order ? (order.items.find((it) => it.barcode === inst.ctx.barcode) || order.items[0]) : null;
+  const card = current ? el('section', { class: 'order' }, [
+    el('div', { class: 'photo', style: `--hue:${current.product?.hue ?? 210}` }, el('span', { text: initials(productName(current.product || {})) })),
+    el('div', { class: 'order__text' }, [
+      el('div', { class: 'order__name', text: productName(current.product || {}) }),
+      el('div', { class: 'order__meta', text: [productColor(current.product || {}), current.product?.size].filter(Boolean).join(' · ') }),
+      el('div', { class: 'order__id' }, [el('span', { class: `mp mp--${order.marketplace}`, text: order.marketplace === 'wb' ? 'WB' : 'Ozon' }), el('span', { text: order.externalId })]),
+    ]),
+  ]) : null;
+
+  const supervisorPanel = supervisor && supervisor.until > Date.now() ? el('aside', { class: 'super' }, [
+    el('div', { class: 'super__who' }, [icon('supervisor', 22), el('b', { text: t('super.title', { name: supervisor.user.name }) })]),
+    el('div', { class: 'super__actions' }, (state.commands || []).map((cmd) => el('button', { class: `btn${COMMANDS[cmd]?.supervisor ? ' btn--primary' : ''}`, type: 'button', onclick: () => supervisorCommand(cmd), text: t(`command.${cmd}`) }))),
+    el('button', { class: 'link', type: 'button', text: t('super.done'), onclick: () => { supervisor = null; render(); } }),
+  ]) : null;
+
+  return el('div', { class: `op op--${tone}` }, [
+    topBar([
+      el('span', { class: 'who' }, [el('span', { class: 'avatar', text: initials(session.user.name) }), el('span', { text: session.user.name })]),
+      can('console') && el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => { view = 'console'; render(); }, text: t('nav.console') }),
+    ]),
+    el('div', { class: 'counters' }, [
+      counter(t('pack.counterDone'), ui.done),
+      counter(t('pack.counterLeft'), remaining),
+      counter(t('pack.counterBlocked'), ui.rejected),
+    ]),
+    el('main', { class: 'op__main' }, [
+      el('div', { class: 'step' }, [
+        el('span', { class: 'step__icon' }, icon(deviceProblem && type !== 'error' ? deviceProblem : ui.flash === 'done' ? 'done' : state.icon || 'product', 96)),
+        el('h1', { class: 'prompt', 'aria-live': 'assertive', text: ui.flash === 'done' ? tp('pack.done') : prompt }),
+        ui.reason && ui.flash !== 'done' && el('p', { class: 'reason', text: reasonText(ui.reason, ui.reasonParams) }),
+      ]),
+      (card || items) && el('div', { class: 'op__order' }, [card, order?.multi && items]),
+    ]),
+    supervisorPanel,
+    el('footer', { class: 'ticker' }, ui.lastScans.map((s) => el('span', { class: `tick tick--${s.kind}` }, [el('time', { text: fmtTime(s.at) }), el('span', { text: s.text })]))),
+  ]);
+}
+
+const counter = (label, value) => el('div', { class: 'counter' }, [el('b', { text: new Intl.NumberFormat(t.lang === 'pseudo' ? 'en' : t.lang).format(value) }), el('span', { text: label })]);
+const productName = (p) => (t.lang === 'ru' ? p.name : p.nameEn || p.name) || p.barcode || '';
+const productColor = (p) => (t.lang === 'ru' ? p.color : p.colorEn || p.color);
+
+// ----- Консоль -----
+const TABS = ['orders', 'supplies', 'journal', 'devices', 'sheet', 'users', 'integrations', 'settings'];
+function renderConsole() {
+  const tabs = TABS.filter((tab) => can(tab === 'supplies' ? 'orders' : tab));
+  if (!tabs.includes(consoleTab)) consoleTab = tabs[0] || 'journal';
+  const body = {
+    orders: renderOrders, supplies: renderSupplies, journal: renderJournal, devices: renderDevices,
+    sheet: renderSheet, users: renderUsers, integrations: renderIntegrations, settings: renderSettings,
+  }[consoleTab];
+  return el('div', { class: 'console' }, [
+    topBar([
+      el('span', { class: 'who' }, [el('span', { class: 'avatar', text: initials(session.user.name) }), el('span', { text: `${session.user.name} · ${t(`role.${session.user.role}`)}` })]),
+      can('pack') && el('button', { class: 'btn btn--primary', type: 'button', onclick: () => { view = 'operator'; render(); }, text: t('nav.pack') }),
+      el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => logout('logout'), text: t('nav.logout') }),
+    ]),
+    el('div', { class: 'console__body' }, [
+      el('nav', { class: 'tabs', 'aria-label': t('nav.console') }, tabs.map((tab) => el('button', { class: `tab${tab === consoleTab ? ' is-on' : ''}`, type: 'button', onclick: () => { consoleTab = tab; ui.supplyScan = null; render(); }, text: t(`tab.${tab}`) }))),
+      el('section', { class: 'panel' }, body()),
+    ]),
+  ]);
+}
+
+function table(headers, rows, empty) {
+  if (!rows.length) return el('p', { class: 'empty', text: empty });
+  return el('div', { class: 'table-wrap' }, el('table', { class: 'table' }, [
+    el('thead', {}, el('tr', {}, headers.map((h) => el('th', { text: h })))),
+    el('tbody', {}, rows.map((r) => el('tr', {}, r.map((c) => el('td', {}, c ?? ''))))),
+  ]));
+}
+
+function statusTag(status) { return el('span', { class: `status status--${status}`, text: t(`status.${status}`) }); }
+
+function renderOrders() {
+  const s = coordinator.state;
+  const orders = Object.values(s.orders).sort((a, b) => Date.parse(a.shipBy || 0) - Date.parse(b.shipBy || 0));
+  const review = orders.filter((o) => o.status === 'review' || o.review);
+  const quarantine = Object.values(s.marking).filter((m) => m.status === 'quarantine' && !m.decision);
+  const counts = {};
+  for (const o of orders) counts[o.status] = (counts[o.status] || 0) + 1;
+  return [
+    el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.orders') }), el('button', { class: 'btn', type: 'button', onclick: async () => { await coordinator.sync(); toast(t('orders.synced')); render(); }, text: t('orders.sync') })]),
+    el('div', { class: 'stats' }, ['new', 'leased', 'assembled', 'in_supply', 'review', 'cancelled'].map((st) => counter(t(`status.${st}`), counts[st] || 0))),
+    review.length ? el('h3', { text: t('orders.review') }) : null,
+    review.length ? table([t('orders.col.order'), t('orders.col.reason'), ''], review.map((o) => [
+      `${o.marketplace.toUpperCase()} ${o.externalId}`, reasonText(o.review?.reason || 'lease.expired'),
+      el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { await coordinator.resolveReview({ orderId: o.id, action: o.status === 'review' ? 'return' : 'ack' }).catch((e) => toast(reasonText(e.code))); render(); }, text: o.status === 'review' ? t('orders.returnToPool') : t('orders.ack') }),
+    ]), '') : null,
+    quarantine.length ? el('h3', { text: t('orders.quarantine') }) : null,
+    quarantine.length ? table([t('orders.col.kiz'), t('orders.col.reason'), ''], quarantine.map((m) => [
+      el('code', { text: displayMarking(m.cis) }), reasonText(`kiz.${m.reason}`),
+      el('div', { class: 'row' }, [
+        el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { await coordinator.quarantineResolve({ kizId: m.id, decision: 'writeOff' }); render(); }, text: t('orders.writeOff') }),
+        el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { await coordinator.quarantineResolve({ kizId: m.id, decision: 'release' }); render(); }, text: t('orders.release') }),
+      ]),
+    ]), '') : null,
+    el('h3', { text: t('orders.all') }),
+    table([t('orders.col.order'), t('orders.col.items'), t('orders.col.shipBy'), t('orders.col.status'), t('orders.col.lease')], orders.map((o) => [
+      el('span', {}, [el('span', { class: `mp mp--${o.marketplace}`, text: o.marketplace === 'wb' ? 'WB' : 'Ozon' }), ' ', o.externalId]),
+      o.items.map((it) => `${productName(s.products[it.barcode] || { barcode: it.barcode })} ×${it.qty}`).join(', '),
+      o.shipBy ? fmtDateTime(Date.parse(o.shipBy)) : '—',
+      statusTag(o.status),
+      o.lease && s.leases[o.lease] ? `${s.leases[o.lease].workstation} · ${t('orders.until', { time: fmtTime(s.leases[o.lease].expiresAt) })}` : '',
+    ]), t('orders.empty')),
+  ];
+}
+
+function renderSupplies() {
+  const s = coordinator.state;
+  const supplies = Object.values(s.supplies).sort((a, b) => b.createdAt - a.createdAt);
+  const ready = (mp) => Object.values(s.orders).filter((o) => o.marketplace === mp && o.status === 'assembled' && !o.supplyId).length;
+  const failed = s.outbox.filter((x) => x.status !== 'completed');
+  return [
+    el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.supplies') })]),
+    el('div', { class: 'stats' }, ['wb', 'ozon'].map((mp) => el('div', { class: 'counter' }, [
+      el('b', { text: String(ready(mp)) }), el('span', { text: t('supply.ready', { mp: mp === 'wb' ? 'Wildberries' : 'Ozon' }) }),
+      ready(mp) ? el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { await coordinator.createSupply(mp); render(); }, text: t('supply.create') }) : null,
+    ]))),
+    ui.supplyScan && el('div', { class: 'banner' }, [icon('scanner', 22), el('b', { text: t('supply.scanMode') }), el('button', { class: 'btn btn--small', type: 'button', onclick: () => { ui.supplyScan = null; render(); }, text: t('supply.stopScan') })]),
+    table([t('supply.col.supply'), t('supply.col.orders'), t('supply.col.scanned'), t('orders.col.status'), ''], supplies.map((x) => [
+      `${x.marketplace === 'wb' ? 'WB' : 'Ozon'} ${x.externalId || x.id.slice(-6)}`,
+      String(x.orders.length),
+      `${x.scanned.length} / ${x.orders.length}`,
+      statusTag(x.status),
+      x.status === 'open' ? el('div', { class: 'row' }, [
+        el('button', { class: 'btn btn--small', type: 'button', onclick: () => { ui.supplyScan = x.id; render(); }, text: t('supply.load') }),
+        el('button', { class: 'btn btn--small btn--primary', type: 'button', onclick: async () => { try { await coordinator.closeSupply(x.id); toast(t('supply.closed')); } catch (e) { toast(reasonText(e.code, e.params)); } render(); }, text: t('supply.close') }),
+      ]) : '',
+    ]), t('supply.empty')),
+    el('h3', { text: t('supply.outbox') }),
+    table([t('supply.col.task'), t('orders.col.status'), t('supply.col.attempts'), t('orders.col.reason')], failed.map((x) => [
+      t(`task.${x.type}`), statusTag(x.status), String(x.attempts), x.code ? reasonText(x.code) : '',
+    ]), t('supply.outboxEmpty')),
+  ];
+}
+
+function renderJournal() {
+  const q = ui.journalQuery.trim().toLowerCase();
+  const records = journal.records();
+  const match = (r) => !q || JSON.stringify([r.event?.payload, r.snapshot?.ctx, r.user, r.reason]).toLowerCase().includes(q);
+  const rows = records.filter(match).slice(-300).reverse();
+  return [
+    el('div', { class: 'panel__head' }, [
+      el('h2', { text: t('tab.journal') }),
+      el('input', { class: 'search', type: 'search', placeholder: t('journal.search'), value: ui.journalQuery, oninput: (e) => { ui.journalQuery = e.target.value; render(); $('journal-search')?.focus(); }, id: 'journal-search' }),
+      el('button', { class: 'btn', type: 'button', onclick: async () => {
+        const head = coordinator.head(cfg.workstation.id, shift.id);
+        ui.chain = await verifyChain(await store.read(journal.stream), head?.hash);
+        render();
+      }, text: t('journal.verify') }),
+      el('button', { class: 'btn', type: 'button', onclick: exportJournal, text: t('journal.export') }),
+    ]),
+    ui.chain && el('p', { class: `banner banner--${ui.chain.ok ? 'ok' : 'bad'}`, text: ui.chain.ok ? t('journal.chainOk', { n: ui.chain.count }) : t('journal.chainBroken', { at: ui.chain.brokenAt + 1, reason: reasonText(ui.chain.reason) }) }),
+    el('p', { class: 'muted', text: t('journal.shift', { id: shift.id, n: records.length }) }),
+    table([t('journal.col.time'), t('journal.col.who'), t('journal.col.event'), t('journal.col.transition'), t('journal.col.result')], rows.map((r) => [
+      fmtTime(Date.parse(r.at)),
+      r.operator || r.user || '',
+      r.kind === 'session' ? t(`session.${r.action}`) : describeEvent(r.event),
+      r.kind === 'session' ? '' : r.from === r.to ? r.to || '' : `${r.from || '∅'} → ${r.to}`,
+      r.reason ? el('span', { class: 'status status--wrong', text: reasonText(r.reason, r.params) }) : r.effect ? `${r.effect.key}: ${r.effect.status}` : '',
+    ]), t('journal.empty')),
+  ];
+}
+
+function describeEvent(e) {
+  if (!e) return '';
+  const p = e.payload || {};
+  if (e.type === 'barcode.scanned') return `${t(`scan.kind.${p.kind || 'product'}`)} ${p.kind === 'kiz' ? displayMarking(p.code) : p.code || ''}`;
+  if (e.type === 'operator.command') return `${t('scan.kind.command')} ${p.command}${p.role === 'supervisor' ? ` (${t('role.supervisor')})` : ''}`;
+  return e.type;
+}
+
+function exportJournal() {
+  const blob = new Blob([journal.records().map((r) => JSON.stringify(r)).join('\n')], { type: 'application/x-ndjson' });
+  const a = el('a', { href: URL.createObjectURL(blob), download: `packplace-${shift.id}.jsonl` });
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+function renderDevices() {
+  const pc = cfg.workstation.printerConfig;
+  const scannerRows = scanners.map((s, i) => [
+    t(`device.kind.${s.transport}`), s.id, el('span', { class: `status status--${s.connected ? 'ready' : 'disconnected'}`, text: s.connected ? t('device.ok') : t('device.off') }),
+    s.kizAllowed ? t('devices.kizYes') : el('span', { class: 'status status--wrong', text: t('devices.kizNo') }),
+    cfg.workstation.scanners[i] ? el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { cfg.workstation.scanners.splice(i, 1); await saveConfig(); await connectDevices(); render(); }, text: t('devices.remove') }) : '',
+  ]);
+  const num = (key, label, step = 1) => field(label, el('input', { type: 'number', step, value: pc[key], onchange: async (e) => { pc[key] = Number(e.target.value); await saveConfig(); } }));
+  const printer = cfg.workstation.printer;
+  return [
+    el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.devices') })]),
+    el('h3', { text: t('devices.scanners') }),
+    table([t('devices.col.kind'), t('devices.col.id'), t('orders.col.status'), t('devices.col.kiz'), ''], scannerRows, t('devices.noScanners')),
+    el('div', { class: 'row' }, [
+      el('button', { class: 'btn', type: 'button', disabled: !epwa?.hid, onclick: addHidScanner, text: t('devices.addHid') }),
+      el('button', { class: 'btn', type: 'button', disabled: !epwa?.serial, onclick: addSerialScanner, text: t('devices.addSerial') }),
+      el('button', { class: 'btn', type: 'button', onclick: async () => { cfg.workstation.scanners.push({ kind: 'keyboard' }); await saveConfig(); await connectDevices(); render(); }, text: t('devices.addKeyboard') }),
+      el('button', { class: 'btn', type: 'button', onclick: async () => { cfg.workstation.scanners.push({ kind: 'emulator' }); await saveConfig(); await connectDevices(); render(); }, text: t('devices.addEmulator') }),
+    ]),
+    el('p', { class: 'note', text: t('devices.scannerNote') }),
+    el('h3', { text: t('devices.printer') }),
+    el('p', {}, [t('devices.printerNow'), ' ', el('b', { text: printer ? printerLabel(printer) : t('devices.noPrinter') })]),
+    el('div', { class: 'row' }, [
+      el('button', { class: 'btn', type: 'button', disabled: !epwa?.printer, onclick: choosePrinterQueue, text: t('devices.chooseQueue') }),
+      el('button', { class: 'btn', type: 'button', disabled: !epwa?.net, onclick: chooseNetworkPrinter, text: t('devices.chooseTcp') }),
+      el('button', { class: 'btn', type: 'button', onclick: async () => { cfg.workstation.printer = { kind: 'emulator' }; await saveConfig(); await connectDevices(); render(); }, text: t('devices.chooseEmulator') }),
+    ]),
+    el('div', { class: 'grid' }, [
+      field(t('devices.protocol'), el('select', { onchange: async (e) => { pc.protocol = e.target.value; await saveConfig(); } }, ['tspl', 'zpl', 'escpos'].map((p) => el('option', { value: p, selected: pc.protocol === p, text: p.toUpperCase() })))),
+      field(t('devices.dpi'), el('select', { onchange: async (e) => { pc.dpi = Number(e.target.value); await saveConfig(); } }, [203, 300, 600].map((d) => el('option', { value: d, selected: pc.dpi === d, text: `${d} dpi` })))),
+      num('widthMm', t('devices.width')), num('heightMm', t('devices.height')), num('gapMm', t('devices.gap'), 0.5),
+      num('speed', t('devices.speed')), num('density', t('devices.density')),
+      num('offsetXmm', t('devices.offsetX'), 0.5), num('offsetYmm', t('devices.offsetY'), 0.5),
+      field(t('devices.direction'), el('select', { onchange: async (e) => { pc.direction = Number(e.target.value); await saveConfig(); } }, [0, 1].map((d) => el('option', { value: d, selected: pc.direction === d, text: d ? '180°' : '0°' })))),
+    ]),
+    el('div', { class: 'row' }, [
+      el('button', { class: 'btn btn--primary', type: 'button', onclick: printCalibration, text: t('devices.testLabel') }),
+      ui.calibration && el('span', { class: `status status--${ui.calibration.ok ? 'ready' : 'leased'}`, text: ui.calibration.ok ? t('devices.calibrationOk') : t('devices.calibrationWait', { code: ui.calibration.code }) }),
+    ]),
+    el('p', { class: 'note', text: t('devices.printerNote') }),
+  ];
+}
+
+const printerLabel = (p) => (p.kind === 'queue' ? p.name || p.id : p.kind === 'tcp' ? `${p.host}:${p.port || 9100}` : t('devices.emulator'));
+
+async function addHidScanner() {
+  try {
+    // Страница usage 0x8C — HID POS: сканер в этом режиме не клавиатура и не видит фокус окна.
+    const dev = await epwa.hid.requestDevice({ filters: [{ usagePage: 0x8c }] });
+    cfg.workstation.scanners.push({ kind: 'hid', id: dev.id, vendorId: dev.vendorId, productId: dev.productId, name: dev.productName || '' });
+    await saveConfig(); await connectDevices(); render();
+  } catch (e) { if (e?.code !== 'E_CANCELLED') toast(reasonText(e?.code || 'device.error')); }
+}
+
+async function addSerialScanner() {
+  try {
+    const port = await epwa.serial.requestPort();
+    cfg.workstation.scanners.push({ kind: 'serial', path: port.path, vendorId: port.vendorId, productId: port.productId, baudRate: 9600 });
+    await saveConfig(); await connectDevices(); render();
+  } catch (e) { if (e?.code !== 'E_CANCELLED') toast(reasonText(e?.code || 'device.error')); }
+}
+
+async function choosePrinterQueue() {
+  const list = await epwa.printer.list().catch(() => []);
+  if (!list.length) { toast(t('devices.noQueues')); return; }
+  const dlg = $('dialog');
+  dlg.replaceChildren(el('form', { method: 'dialog', class: 'sheet' }, [
+    el('h2', { text: t('devices.chooseQueue') }),
+    el('div', { class: 'list' }, list.map((p) => el('button', { class: 'btn btn--row', value: p.id, text: `${p.name}${p.default ? ` · ${t('devices.default')}` : ''}${p.network ? ` · ${t('devices.network')}` : ''}` }))),
+    el('button', { class: 'link', value: '', text: t('common.cancel') }),
+  ]));
+  dlg.onclose = async () => {
+    const id = dlg.returnValue;
+    if (!id) return;
+    const p = list.find((x) => x.id === id);
+    cfg.workstation.printer = { kind: 'queue', id, name: p?.name };
+    await saveConfig(); await connectDevices(); render();
+  };
+  dlg.showModal();
+}
+
+async function chooseNetworkPrinter() {
+  const dlg = $('dialog');
+  dlg.replaceChildren(el('form', { method: 'dialog', class: 'sheet', onsubmit: async (e) => {
+    const data = new FormData(e.target);
+    if (e.submitter?.value !== 'ok') return;
+    cfg.workstation.printer = { kind: 'tcp', host: String(data.get('host')).trim(), port: Number(data.get('port')) || 9100 };
+    await saveConfig(); await connectDevices(); render();
+  } }, [
+    el('h2', { text: t('devices.chooseTcp') }),
+    field(t('devices.host'), el('input', { name: 'host', required: true, placeholder: '192.168.1.50' })),
+    field(t('devices.port'), el('input', { name: 'port', type: 'number', value: 9100 })),
+    el('div', { class: 'row' }, [el('button', { class: 'btn btn--primary', value: 'ok', text: t('common.save') }), el('button', { class: 'link', value: '', formnovalidate: true, text: t('common.cancel') })]),
+  ]));
+  dlg.showModal();
+}
+
+// ----- Лист служебных штрихкодов -----
+function renderSheet() {
+  const holder = el('div', { class: 'sheetgrid', id: 'sheet' });
+  const langs = cfg.org.languages;
+  (async () => {
+    for (const name of Object.keys(COMMANDS).filter((c) => !COMMANDS[c].supervisor)) {
+      const token = await commandToken(cfg.org, orgKey, name);
+      holder.append(el('figure', { class: 'code' }, [
+        el('div', { class: 'code__svg', html: code128(token, { height: 50, module: 1.6, label: false }) }),
+        el('figcaption', {}, langs.map((l) => el('span', { class: 'code__cap', text: createTranslator(catalogs, [l])(`command.${name}`) }))),
+      ]));
+    }
+  })();
+  return [
+    el('div', { class: 'panel__head' }, [
+      el('h2', { text: t('tab.sheet') }),
+      el('button', { class: 'btn', type: 'button', onclick: () => window.print(), text: t('sheet.printA4') }),
+      el('button', { class: 'btn', type: 'button', onclick: printSheetLabels, text: t('sheet.printLabels') }),
+    ]),
+    el('p', { class: 'note', text: t('sheet.note') }),
+    holder,
+  ];
+}
+
+async function printSheetLabels() {
+  const printer = devices.get('label-printer');
+  if (!printer) { toast(t('devices.noPrinter')); return; }
+  const c = { ...DEFAULT_PRINTER, ...cfg.workstation.printerConfig };
+  for (const name of Object.keys(COMMANDS).filter((x) => !COMMANDS[x].supervisor)) {
+    const token = await commandToken(cfg.org, orgKey, name);
+    const caps = cfg.org.languages.map((l) => createTranslator(catalogs, [l])(`command.${name}`));
+    const text = textMono(caps, { width: mmToDots(c.widthMm - 6, c.dpi), size: Math.round(mmToDots(c.heightMm, c.dpi) / 10) });
+    const label = { elements: [
+      { type: 'image', x: mmToDots(3, c.dpi), y: mmToDots(2, c.dpi), mono: text.mono },
+      { type: 'barcode', x: mmToDots(3, c.dpi), y: Math.round(mmToDots(c.heightMm, c.dpi) * 0.5), height: Math.round(mmToDots(c.heightMm, c.dpi) * 0.38), module: 1, text: token },
+    ] };
+    await printer.execute({ kind: 'print', bytes: compileLabel(label, c), preview: { title: caps[0], lines: caps.slice(1), code: token }, jobName: `Packplace ${name}` }).catch(() => {});
+  }
+  toast(t('sheet.printed'));
+}
+
+// ----- Пользователи -----
+function renderUsers() {
+  return [
+    el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.users') }), el('button', { class: 'btn btn--primary', type: 'button', onclick: () => editUser(null), text: t('users.add') })]),
+    table([t('users.col.name'), t('users.col.role'), t('users.col.lang'), t('users.col.card'), ''], cfg.users.map((u) => [
+      el('span', { class: 'who' }, [el('span', { class: 'avatar', text: initials(u.name) }), u.name]),
+      t(`role.${u.role}`), u.lang === 'ru' ? 'Русский' : 'English',
+      t('users.cardVersion', { n: u.cardVersion || 1 }),
+      el('div', { class: 'row' }, [
+        el('button', { class: 'btn btn--small', type: 'button', onclick: () => showCard(u), text: t('users.card') }),
+        el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { u.cardVersion = (u.cardVersion || 1) + 1; await saveConfig(); toast(t('users.cardRevoked')); render(); }, text: t('users.revokeCard') }),
+        el('button', { class: 'btn btn--small', type: 'button', onclick: () => editUser(u), text: t('common.edit') }),
+      ]),
+    ]), ''),
+  ];
+}
+
+function editUser(user) {
+  const dlg = $('dialog');
+  const roles = ['operator', 'supervisor', 'admin', 'signer', 'auditor', 'owner'];
+  dlg.replaceChildren(el('form', { method: 'dialog', class: 'sheet', onsubmit: async (e) => {
+    if (e.submitter?.value !== 'ok') return;
+    const data = new FormData(e.target);
+    const pinText = String(data.get('pin') || '');
+    if (!user && pinText.length < 4) { e.preventDefault(); toast(t('setup.pinShort')); return; }
+    const u = user || { id: `U${randomId(4)}`, cardVersion: 1 };
+    u.name = String(data.get('name')).trim();
+    u.role = String(data.get('role'));
+    u.lang = String(data.get('lang'));
+    if (pinText) u.pin = await hashPin(pinText);
+    if (!user) cfg.users.push(u);
+    await saveConfig();
+    render();
+  } }, [
+    el('h2', { text: user ? t('users.edit') : t('users.add') }),
+    field(t('users.col.name'), el('input', { name: 'name', required: true, value: user?.name || '' })),
+    field(t('users.col.role'), el('select', { name: 'role' }, roles.map((r) => el('option', { value: r, selected: (user?.role || 'operator') === r, text: t(`role.${r}`) })))),
+    field(t('users.col.lang'), el('select', { name: 'lang' }, [['ru', 'Русский'], ['en', 'English']].map(([v, n]) => el('option', { value: v, selected: (user?.lang || cfg.org.lang) === v, text: n })))),
+    field(t('users.pin'), el('input', { name: 'pin', type: 'password', inputmode: 'numeric', minlength: user ? 0 : 4, autocomplete: 'new-password' }), user ? t('users.pinKeep') : null),
+    el('div', { class: 'row' }, [el('button', { class: 'btn btn--primary', value: 'ok', text: t('common.save') }), el('button', { class: 'link', value: '', formnovalidate: true, text: t('common.cancel') })]),
+  ]));
+  dlg.showModal();
+}
+
+async function showCard(user) {
+  const token = await cardToken(cfg.org, orgKey, user);
+  const dlg = $('dialog');
+  dlg.replaceChildren(el('form', { method: 'dialog', class: 'sheet sheet--card' }, [
+    el('div', { class: 'badge' }, [
+      el('div', { class: 'badge__org', text: cfg.org.name }),
+      el('div', { class: 'badge__name', text: user.name }),
+      el('div', { class: 'badge__role', text: t(`role.${user.role}`) }),
+      el('div', { class: 'code__svg', html: code128(token, { height: 46, module: 1.4, label: false }) }),
+    ]),
+    el('p', { class: 'note', text: t('users.cardNote') }),
+    el('div', { class: 'row' }, [el('button', { class: 'btn', type: 'button', onclick: () => window.print(), text: t('sheet.printA4') }), el('button', { class: 'btn btn--primary', value: '', text: t('common.close') })]),
+  ]));
+  dlg.showModal();
+}
+
+// ----- Интеграции -----
+function renderIntegrations() {
+  const st = coordinator.status;
+  const secretField = (label, key, placeholder) => field(label, el('input', { type: 'password', placeholder, autocomplete: 'off', onchange: async (e) => { if (e.target.value) { await secrets.set(key, e.target.value.trim()); e.target.value = ''; toast(t('integrations.saved')); } } }));
+  const toggle = (path, label) => el('label', { class: 'check' }, [el('input', { type: 'checkbox', checked: !!path.obj[path.key], onchange: async (e) => { path.obj[path.key] = e.target.checked; await saveConfig(); coordinatorReload(); } }), el('span', { text: label })]);
+  if (cfg.demo) return [el('h2', { text: t('tab.integrations') }), el('p', { class: 'banner', text: t('integrations.demo') })];
+  return [
+    el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.integrations') })]),
+    !epwa && el('p', { class: 'banner banner--bad', text: t('integrations.needPier') }),
+    el('section', { class: 'box' }, [
+      el('h3', { text: 'Wildberries' }), toggle({ obj: cfg.integrations.wb, key: 'enabled' }, t('integrations.enabled')),
+      can('integrations') && session.user.role !== 'signer' && secretField(t('integrations.wbToken'), 'wb-token', '••••••••'),
+      el('p', { class: 'muted', text: t(`integrations.state.${st.integrations.wb || 'unknown'}`) }),
+    ]),
+    el('section', { class: 'box' }, [
+      el('h3', { text: 'Ozon' }), toggle({ obj: cfg.integrations.ozon, key: 'enabled' }, t('integrations.enabled')),
+      field('Client-Id', el('input', { value: cfg.integrations.ozon.clientId, onchange: async (e) => { cfg.integrations.ozon.clientId = e.target.value.trim(); await saveConfig(); } })),
+      secretField('Api-Key', 'ozon-key', '••••••••'),
+      el('p', { class: 'muted', text: t(`integrations.state.${st.integrations.ozon || 'unknown'}`) }),
+    ]),
+    el('section', { class: 'box' }, [
+      el('h3', { text: t('integrations.gismt') }), toggle({ obj: cfg.integrations.gismt, key: 'enabled' }, t('integrations.enabled')),
+      field(t('integrations.env'), el('select', { onchange: async (e) => { cfg.integrations.gismt.env = e.target.value; await saveConfig(); } }, ['production', 'sandbox'].map((v) => el('option', { value: v, selected: cfg.integrations.gismt.env === v, text: t(`integrations.env.${v}`) })))),
+      el('p', { class: 'muted', text: t(`integrations.kiz.${st.kiz}`) }),
+      el('button', { class: 'btn btn--primary', type: 'button', disabled: !(epwa?.sign && ['signer', 'owner'].includes(session.user.role)), onclick: gismtSignIn, text: t('integrations.signIn') }),
+      el('p', { class: 'note', text: t('integrations.signNote') }),
+    ]),
+    el('label', { class: 'check' }, [el('input', { type: 'checkbox', checked: cfg.org.settings.deferKizCheck, onchange: async (e) => { cfg.org.settings.deferKizCheck = e.target.checked; await saveConfig(); await coordinator.update((s) => { s.org.settings.deferKizCheck = e.target.checked; }); } }), el('span', { text: t('integrations.defer') })]),
+  ];
+}
+
+async function coordinatorReload() {
+  for (const [id, a] of Object.entries(buildIntegrations())) coordinator.setIntegration(id, a);
+  for (const id of ['wb', 'ozon']) if (!cfg.integrations[id].enabled) coordinator.setIntegration(id, null);
+  coordinator.setKizChecker(await buildKizChecker());
+  render();
+}
+
+async function gismtSignIn() {
+  try {
+    let { certificates, needsPin } = await epwa.sign.certificates();
+    if (needsPin && !certificates.length) ({ certificates } = await epwa.sign.certificates({ unlock: true }));
+    const usable = certificates.filter((c) => c.valid && c.kind === 'gost');
+    if (!usable.length) { toast(t('integrations.noCert')); return; }
+    const cert = usable[0];
+    const base = GISMT[cfg.integrations.gismt.env] || GISMT.production;
+    const { token } = await signIn({ http: pierHttp(epwa), base, sign: async (data) => (await epwa.sign.sign(cert, data, { detached: false, name: 'ГИС МТ' })).signature });
+    await secrets.set('gismt-token', token);
+    await journal.append({ kind: 'session', action: 'gismtSignIn', user: session.user.id, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
+    await coordinatorReload();
+    toast(t('integrations.signedIn'));
+  } catch (e) {
+    if (e?.code !== 'E_CANCELLED') toast(reasonText(e?.code || 'gismt.error'));
+  }
+}
+
+// ----- Настройки -----
+function renderSettings() {
+  const ws = cfg.workstation;
+  const org = cfg.org;
+  return [
+    el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.settings') })]),
+    el('section', { class: 'box' }, [
+      el('h3', { text: t('settings.workstation') }),
+      field(t('settings.wsName'), el('input', { value: ws.name, onchange: async (e) => { ws.name = e.target.value.trim(); await saveConfig(); render(); } })),
+      field(t('settings.accepts'), el('select', { onchange: async (e) => { ws.accepts = e.target.value; await saveConfig(); } }, ['any', 'single'].map((v) => el('option', { value: v, selected: ws.accepts === v, text: t(`settings.accepts.${v}`) })))),
+      field(t('settings.warehouse'), el('input', { value: ws.warehouse || '', onchange: async (e) => { ws.warehouse = e.target.value.trim() || null; await saveConfig(); } })),
+      el('p', { class: 'muted', text: t('settings.coordinatorLocal') }),
+    ]),
+    el('section', { class: 'box' }, [
+      el('h3', { text: t('settings.org') }),
+      field(t('setup.org'), el('input', { value: org.name, onchange: async (e) => { org.name = e.target.value.trim(); await saveConfig(); } })),
+      field(t('setup.inn'), el('input', { value: org.inn, onchange: async (e) => { org.inn = e.target.value.trim(); await saveConfig(); } })),
+      field(t('settings.orgLang'), el('select', { onchange: async (e) => { org.lang = e.target.value; await saveConfig(); } }, [['ru', 'Русский'], ['en', 'English']].map(([v, n]) => el('option', { value: v, selected: org.lang === v, text: n })))),
+      field(t('settings.idle'), el('input', { type: 'number', min: 1, max: 120, value: org.settings.idleMinutes, onchange: async (e) => { org.settings.idleMinutes = Number(e.target.value) || 10; await saveConfig(); } })),
+      field(t('settings.scanWindow'), el('input', { type: 'number', min: 50, max: 2000, step: 50, value: org.settings.scanWindowMs, onchange: async (e) => { org.settings.scanWindowMs = Number(e.target.value) || 300; await saveConfig(); } })),
+      el('p', { class: 'muted', text: t('settings.orgId', { id: org.id }) }),
+    ]),
+    el('section', { class: 'box' }, [
+      el('h3', { text: t('settings.danger') }),
+      el('button', { class: 'btn', type: 'button', onclick: async () => {
+        orgKey = newOrgKey();
+        await secrets.set('org-key', orgKey);
+        for (const u of cfg.users) u.cardVersion = (u.cardVersion || 1) + 1;
+        await saveConfig();
+        toast(t('settings.keyRotated'));
+        render();
+      }, text: t('settings.rotateKey') }),
+      el('p', { class: 'note', text: t('settings.rotateNote') }),
+    ]),
+  ];
+}
+
+// ----- Эмулятор (ТЗ 3.6) -----
+function renderEmulator() {
+  const em = emulator();
+  const pr = emulatorPrinter();
+  const ctx = engine?.instance?.ctx || {};
+  const order = ctx.orderId ? coordinator.order(ctx.orderId) : null;
+  const scan = (code) => { if (!em) { toast(t('emu.noScanner')); return; } em.scan(code); };
+  const btn = (label, code, cls = '') => el('button', { class: `chip ${cls}`, type: 'button', title: code.replace(/\x1d/g, '␝'), onclick: () => scan(code), text: label });
+  const kiz = demoKiz();
+  const tokens = el('div', { class: 'chips' });
+  (async () => {
+    if (!orgKey) return;
+    for (const name of ['REPRINT', 'SUSPEND', 'END_SHIFT', 'LOGOUT']) tokens.append(btn(t(`command.${name}`), await commandToken(cfg.org, orgKey, name), 'chip--cmd'));
+    tokens.append(btn('REPRINT (текст)', 'REPRINT', 'chip--bad'));
+    for (const u of cfg.users) tokens.append(btn(`🪪 ${u.name}`, await cardToken(cfg.org, orgKey, u), 'chip--card'));
+  })();
+  const stickers = Object.values(coordinator.state.orders).filter((o) => o.sticker && ['leased', 'assembled', 'in_supply', 'cancelled', 'review'].includes(o.status)).slice(0, 8);
+  const label = ui.lastLabel;
+  return el('div', { class: 'emu' }, [
+    el('header', { class: 'emu__head' }, [icon('flask', 18), el('b', { text: t('emu.title') }), el('button', { class: 'icon-btn', type: 'button', 'aria-label': t('common.close'), onclick: () => { emulatorOpen = false; render(); } }, icon('close', 16))]),
+    el('p', { class: 'emu__note', text: t('emu.note') }),
+    el('h4', { text: t('emu.products') }),
+    el('div', { class: 'chips' }, DEMO_PRODUCTS.map((p) => btn(`${productName(p)}, ${productColor(p)}${p.marked ? ' · Ⓜ' : ''}`, p.barcode))),
+    el('h4', { text: t('emu.kiz') }),
+    el('div', { class: 'chips' }, (order ? order.items.map((it) => it.product).filter((p) => p?.marked) : DEMO_PRODUCTS.filter((p) => p.marked).slice(0, 2)).flatMap((p) => {
+      const list = kiz.filter((k) => k.product === p.barcode);
+      return list.slice(0, 4).map((k, i) => btn(`${productName(p).split(' ')[0]} #${i + 1}${k.status !== 'ok' ? ` (${t(`emu.kiz.${k.status}`)})` : ''}`, k.code, k.status !== 'ok' ? 'chip--bad' : 'chip--kiz'));
+    }).concat(order ? kiz.filter((k) => k.status !== 'ok' && order.items.some((it) => it.barcode === k.product)).map((k) => btn(t(`emu.kiz.${k.status}`), k.code, 'chip--bad')) : [])),
+    el('h4', { text: t('emu.stickers') }),
+    el('div', { class: 'chips' }, stickers.length ? stickers.map((o) => btn(`${o.marketplace === 'wb' ? 'WB' : 'Ozon'} ${o.externalId.slice(-6)}${o.id === ctx.orderId ? ' ◀' : ''}`, o.sticker.code, o.id === ctx.orderId ? 'chip--label' : '')) : el('span', { class: 'muted', text: '—' })),
+    el('h4', { text: t('emu.service') }),
+    tokens,
+    el('h4', { text: t('emu.hardware') }),
+    el('div', { class: 'chips' }, [
+      em && el('button', { class: 'chip', type: 'button', onclick: () => { em.plug(!em.connected); }, text: em.connected ? t('emu.unplugScanner') : t('emu.plugScanner') }),
+      pr && el('button', { class: 'chip', type: 'button', onclick: () => { pr.plug(!pr.connected); }, text: pr.connected ? t('emu.unplugPrinter') : t('emu.plugPrinter') }),
+      pr && el('select', { class: 'chip', onchange: (e) => { pr.setMode(e.target.value); updateDeviceState(); } }, ['ok', 'offline', 'hang', 'lost'].map((m) => el('option', { value: m, selected: pr.mode === m, text: t(`emu.printer.${m}`) }))),
+      el('button', { class: 'chip', type: 'button', onclick: () => { demoChecker.setOnline(!demoCheckerOnline); demoCheckerOnline = !demoCheckerOnline; render(); }, text: demoCheckerOnline ? t('emu.gismtOff') : t('emu.gismtOn') }),
+      order && el('button', { class: 'chip chip--bad', type: 'button', onclick: async () => { await coordinator.cancelOrder(order.id); }, text: t('emu.cancelOrder') }),
+    ]),
+    label && el('h4', { text: t('emu.lastLabel') }),
+    label && el('div', { class: 'paper' }, label.image ? el('img', { src: label.image, alt: '' }) : [
+      el('b', { text: label.title }),
+      ...(label.lines || []).map((l) => el('span', { text: l })),
+      el('div', { class: 'code__svg', html: code128(label.code, { height: 40, module: 1.4 }) }),
+    ]),
+  ]);
+}
+let demoCheckerOnline = true;
+
+// ---------- Демо ----------
+async function demoConfig() {
+  const c = defaultConfig();
+  c.demo = true;
+  c.org = { ...c.org, id: 'DEMO01', name: t('demo.org'), inn: '7700000000' };
+  c.workstation.name = t('demo.ws');
+  c.workstation.printer = { kind: 'emulator' };
+  c.workstation.scanners = [{ kind: 'emulator' }, { kind: 'keyboard' }];
+  const users = [
+    ['U1', 'Анна Петрова', 'operator', 'ru', '1111'],
+    ['U2', 'John Smith', 'operator', 'en', '2222'],
+    ['U3', 'Мария Иванова', 'supervisor', 'ru', '3333'],
+    ['U4', 'Admin', 'owner', deviceLang === 'ru' ? 'ru' : 'en', '0000'],
+  ];
+  for (const [id, name, role, lang, pin] of users) c.users.push({ id, name, role, lang, pin: await hashPin(pin), cardVersion: 1 });
+  return c;
+}
+
+// ---------- Pier ----------
+function setupPier() {
+  if (!epwa) return;
+  // Таймеры аренды и обработка событий не должны засыпать вместе с дисплеем (ТЗ 2.2).
+  epwa.power?.preventSleep?.({ display: true, reason: 'Packplace: packing station' }).catch?.(() => {});
+  epwa.setMenu?.([{ title: t('app.title'), items: [
+    { id: 'emulator', title: t('emu.title') },
+    { id: 'fullscreen', title: t('menu.fullscreen'), key: 'f', modifiers: ['cmd', 'ctrl'] },
+    { id: 'lock', title: t('menu.lock'), key: 'l', modifiers: ['cmd'] },
+  ] }]).catch?.(() => {});
+  epwa.on?.('menu', ({ id }) => {
+    if (id === 'emulator') { emulatorOpen = !emulatorOpen; render(); }
+    if (id === 'fullscreen') epwa.setFullScreen?.(!document.fullscreenElement);
+    if (id === 'lock') logout('logout');
+  });
+}
+
+// ---------- Офлайн ----------
+async function setupOffline() {
+  if (DEMO || !('serviceWorker' in navigator) || !window.caches) return;
+  if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
+  try {
+    await navigator.serviceWorker.register('sw.js', { scope: './' });
+    const cache = await caches.open('packplace-v1');
+    const urls = new Set([new URL('./', location.href).href]);
+    for (const entry of performance.getEntriesByType('resource')) {
+      const url = new URL(entry.name);
+      if (url.origin === location.origin && /\.(js|css|png|svg|webmanifest)$/.test(url.pathname)) urls.add(url.href);
+    }
+    await Promise.all([...urls].map((url) => cache.add(new Request(url, { cache: 'reload' })).catch(() => {})));
+    for (const request of await cache.keys()) if (/[?&]v=/.test(request.url) && !urls.has(request.url)) await cache.delete(request);
+  } catch { /* офлайн — приятное дополнение */ }
+}
+
+document.addEventListener('keydown', (e) => {
+  // F2 — эмулятор (только для старших ролей и демо: оператору он не нужен).
+  if (e.key === 'F2' && (cfg?.demo || roleRank[session?.user.role] >= 2)) { emulatorOpen = !emulatorOpen; render(); }
+});
+document.addEventListener('pointerdown', () => { sound.unlock(); touchIdle(); }, { capture: true });
+
+boot().catch((error) => {
+  console.error(error);
+  $('app').replaceChildren(el('main', { class: 'center' }, el('div', { class: 'card' }, [el('h1', { text: t('boot.failed') }), el('pre', { text: String(error?.stack || error) })])));
+});
+setupOffline();
+

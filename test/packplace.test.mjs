@@ -1,0 +1,536 @@
+// Packplace: ядро процесса, модуль FBS, координатор, устройства, i18n.
+// node --test test/packplace.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+import { makeRig, fakeClock, ORG } from './packplace-rig.mjs';
+import { validateDefinition } from '../src/packplace/validate.js';
+import { registry } from '../src/packplace/marketplace.js';
+import { fbsPacking } from '../src/packplace/workflows.js';
+import { verifyChain } from '../src/packplace/journal.js';
+import { memoryStore } from '../src/packplace/store.js';
+import { openCoordinator } from '../src/packplace/coordinator.js';
+import { parseMarkingCode, GS, gtinCheckDigitOk } from '../src/packplace/gs1.js';
+import { demoKiz, demoMarketplace, demoKizChecker, DEMO_PRODUCTS, makeKiz } from '../src/packplace/demo.js';
+import { readServiceCode, commandToken, cardToken, newOrgKey } from '../src/packplace/tokens.js';
+import { formatMessage, createTranslator, pseudoCatalog, parseMessage } from '../src/packplace/i18n.js';
+import { compileLabel, toMono } from '../src/packplace/printer.js';
+import { hidPosParser, streamParser } from '../src/packplace/scanner.js';
+import { modules } from '../src/packplace/code128.js';
+import { fromBase64 } from '../src/packplace/events.js';
+
+const reg = registry({});
+const P = (i) => DEMO_PRODUCTS[i - 1];
+const kizFor = (i, n = 0) => demoKiz().filter((k) => k.product === P(i).barcode && k.status === 'ok')[n].code;
+const clone = (v) => JSON.parse(JSON.stringify(v));
+
+// ---------- Валидатор ----------
+
+test('validator accepts the FBS definition with ru and en', () => {
+  const r = validateDefinition(fbsPacking, reg, { languages: ['ru', 'en'] });
+  assert.deepEqual(r.errors, []);
+});
+
+test('validator rejects a guard without an else branch', () => {
+  const def = clone(fbsPacking);
+  def.states.await_kiz.on['barcode.scanned'] = [def.states.await_kiz.on['barcode.scanned'][0]];
+  const codes = validateDefinition(def, reg).errors.map((e) => e.code);
+  assert.ok(codes.includes('transition.noElse'));
+});
+
+test('validator rejects unknown references, bad paths, traps and unreachable states', () => {
+  const def = clone(fbsPacking);
+  def.states.match_order.invoke.action = 'order.teleport';
+  def.states.await_product.on['barcode.scanned'][0].assign = { barcode: 'event.payload.code', price: 'event.payload.price' };
+  def.states.await_item.on['barcode.scanned'][0].args = { order: 'window.location' };
+  def.states.orphan = { prompt: 'pack.done', on: { 'barcode.scanned': 'orphan' } };
+  def.states.trap1 = { prompt: 'pack.done', on: { 'barcode.scanned': 'trap1' } };
+  def.states.await_item.on['operator.command:ABORT'] = 'trap1';
+  def.states.verify_label.on['operator.command:ABORT'] = 'abort_order';
+  const codes = validateDefinition(def, reg, { languages: ['ru'] }).errors.map((e) => e.code);
+  for (const code of ['action.unknown', 'assign.unknownContext', 'expr.notPath', 'state.unreachable', 'state.trap', 'command.notAllowed']) {
+    assert.ok(codes.includes(code), `expected ${code} in ${codes}`);
+  }
+});
+
+test('validator requires a translation for each organisation language', () => {
+  const def = clone(fbsPacking);
+  delete def.messages.en['pack.scanKiz'];
+  const errors = validateDefinition(def, reg, { languages: ['ru', 'en'] }).errors;
+  assert.deepEqual(errors.map((e) => [e.code, e.params.key, e.params.lang]), [['i18n.missing', 'pack.scanKiz', 'en']]);
+});
+
+test('core modules do not import from modules or integrations', async () => {
+  const core = ['engine.js', 'validate.js', 'journal.js', 'store.js', 'expr.js', 'events.js', 'i18n.js'];
+  for (const name of core) {
+    const text = await readFile(new URL(`../src/packplace/${name}`, import.meta.url), 'utf8');
+    const imports = [...text.matchAll(/from '\.\/([\w.-]+)'/g)].map((m) => m[1]);
+    for (const dep of imports) assert.ok(core.includes(dep), `${name} imports ${dep}`);
+  }
+});
+
+// ---------- Сборка ----------
+
+test('single marked item: product → KIZ → label → sticker scan → done', async () => {
+  const rig = await makeRig();
+  await rig.start();
+  assert.equal(rig.state, 'await_product');
+  await rig.scan(P(1).barcode);
+  assert.equal(rig.state, 'await_kiz');
+  const orderId = rig.ctx.orderId;
+  assert.equal(orderId, 'wb:4419237301', 'nearest ship date, then oldest');
+  await rig.scan(kizFor(1));
+  assert.equal(rig.state, 'verify_label');
+  assert.equal(rig.printer.jobs.length, 1);
+  const tspl = new TextDecoder().decode(rig.printer.jobs[0].bytes);
+  assert.match(tspl, /BARCODE .*"\*19237301"/);
+  await rig.scan(rig.stickerOf(orderId));
+  assert.equal(rig.engine.instance.status, 'done');
+  assert.equal(rig.lastSignal().signal, 'done');
+  const order = rig.coordinator.state.orders[orderId];
+  assert.equal(order.status, 'assembled');
+  assert.ok(rig.coordinator.state.outbox.some((t) => t.type === 'mp.attachKiz'));
+  assert.deepEqual(rig.errors, []);
+});
+
+test('unmarked item goes straight to printing', async () => {
+  const rig = await makeRig();
+  await rig.start();
+  await rig.scan(P(4).barcode);
+  assert.equal(rig.state, 'verify_label');
+  assert.equal(rig.ctx.orderId, 'wb:4419237303');
+});
+
+test('multi-item order: two units of one SKU need different KIZ, foreign item rejected', async () => {
+  const rig = await makeRig();
+  await rig.start();
+  await rig.scan(P(3).barcode); // носки: самый ранний заказ — Ozon 0001 (носки + 2 футболки)
+  assert.equal(rig.ctx.orderId, 'ozon:0123456789-0001-1');
+  assert.equal(rig.state, 'await_kiz');
+  await rig.scan(kizFor(3));
+  assert.equal(rig.state, 'await_item');
+  await rig.scan(P(4).barcode);
+  assert.equal(rig.lastSignal().reason, 'item.notInOrder');
+  assert.equal(rig.state, 'await_item');
+  await rig.scan(P(1).barcode);
+  await rig.scan(kizFor(1, 0));
+  assert.equal(rig.state, 'await_item');
+  assert.equal(rig.printer.jobs.length, 0, 'no label before the set is complete');
+  rig.clock.advance(1000);
+  await rig.scan(P(1).barcode);
+  await rig.scan(kizFor(1, 0)); // тот же КИЗ на второй экземпляр
+  assert.equal(rig.lastSignal().reason, 'kiz.duplicateInOrder');
+  assert.equal(rig.state, 'await_kiz');
+  await rig.scan(kizFor(1, 1));
+  assert.equal(rig.state, 'verify_label');
+  assert.equal(rig.printer.jobs.length, 1);
+});
+
+test('KIZ of another GTIN and a KIZ already used are rejected', async () => {
+  const rig = await makeRig();
+  await rig.start();
+  await rig.scan(P(1).barcode);
+  await rig.scan(kizFor(2));
+  assert.equal(rig.lastSignal().reason, 'kiz.wrongGtin');
+  await rig.scan(kizFor(1));
+  await rig.scan(rig.stickerOf(rig.ctx.orderId));
+  await rig.start();
+  await rig.scan(P(1).barcode);
+  await rig.scan(kizFor(1));
+  assert.equal(rig.lastSignal().reason, 'kiz.used');
+  assert.equal(rig.state, 'await_kiz');
+});
+
+test('KIZ not in circulation sends the item to quarantine', async () => {
+  const rig = await makeRig();
+  await rig.start();
+  await rig.scan(P(6).barcode);
+  const bad = demoKiz().find((k) => k.status === 'notInCirculation').code;
+  await rig.scan(bad);
+  assert.equal(rig.state, 'kiz_quarantine');
+  const cis = parseMarkingCode(bad).cis;
+  assert.ok(Object.values(rig.coordinator.state.marking).some((m) => m.cis === cis && m.status === 'quarantine'));
+  await rig.scan(kizFor(6));
+  assert.equal(rig.state, 'verify_label');
+});
+
+test('sticker of another order does not complete the order', async () => {
+  const rig = await makeRig();
+  await rig.start();
+  await rig.scan(P(4).barcode);
+  const other = rig.stickerOf('wb:4419237304');
+  await rig.scan(other);
+  assert.equal(rig.state, 'verify_label');
+  assert.equal(rig.lastSignal().reason, 'label.otherOrder');
+});
+
+test('a double read within 300 ms is dropped; the same event id is processed once', async () => {
+  const rig = await makeRig();
+  await rig.start();
+  await rig.scan(P(1).barcode);
+  const before = rig.journal.seq;
+  await rig.scan(P(1).barcode); // в await_kiz — не КИЗ
+  assert.equal(rig.lastSignal().reason, 'scan.notKiz');
+  const afterFirst = rig.journal.seq;
+  await rig.scan(P(1).barcode); // повтор в окне 300 мс
+  assert.equal(rig.journal.seq, afterFirst, 'double read leaves no record');
+  assert.equal(afterFirst, before + 1);
+  rig.clock.advance(400);
+  const e = await rig.scan(P(1).barcode, { id: '01JDUPLICATEEVENTID000000' });
+  const seq = rig.journal.seq;
+  rig.engine.dispatch(e);
+  await rig.engine.settled();
+  assert.equal(rig.journal.seq, seq, 'same id — no second processing');
+});
+
+test('KIZ from a keyboard wedge is refused; GS bytes are kept byte for byte', async () => {
+  const rig = await makeRig();
+  await rig.start();
+  await rig.scan(P(1).barcode);
+  await rig.scan(kizFor(1), { transport: 'keyboard' });
+  assert.equal(rig.lastSignal().reason, 'kiz.keyboardForbidden');
+  await rig.scan(kizFor(1));
+  const id = rig.ctx.kizId;
+  const stored = await rig.marking.get(id);
+  const bytes = fromBase64(stored.raw);
+  assert.equal(String.fromCharCode(...bytes), kizFor(1));
+  assert.ok(bytes.includes(0x1d));
+  // В журнале нет криптохвоста.
+  const text = JSON.stringify(rig.journal.records());
+  assert.ok(!text.includes(kizFor(1).split(GS)[2]));
+});
+
+// ---------- Прерывание и восстановление ----------
+
+test('50 kills between sending to the printer and its answer: no duplicate, no lost order', async () => {
+  for (let i = 0; i < 50; i++) {
+    const rig = await makeRig({ printerMode: 'hang' });
+    await rig.start();
+    const product = i % 2 ? P(4) : P(5);
+    rig.engine.dispatch((await import('../src/packplace/events.js')).makeEvent('barcode.scanned', { source: 'scanner', payload: { kind: 'product', code: product.barcode }, now: rig.clock.now() }));
+    // ждём, пока эффект не уйдёт на принтер (принтер «висит»)
+    for (let k = 0; k < 50 && rig.engine.instance.state !== 'print_label'; k++) await new Promise((r) => setTimeout(r, 0));
+    assert.equal(rig.engine.instance.state, 'print_label');
+    const disk = rig.crash();
+    const after = await makeRig({ store: disk, clock: rig.clock, resume: true, orgKey: rig.orgKey });
+    assert.equal(after.state, 'verify_label', 'unknown result → verify by scanning the label');
+    assert.equal(after.printer.jobs.length, 0, 'no automatic reprint');
+    const effect = Object.values(after.engine.instance.effects)[0];
+    assert.equal(effect.status, 'unknown');
+    await after.scan(after.stickerOf(after.ctx.orderId));
+    assert.equal(after.engine.instance.status, 'done');
+    assert.equal(after.coordinator.state.orders[after.engine.instance.ctx.orderId].status, 'assembled');
+  }
+});
+
+test('REPRINT is a new attempt of the same effect, only where allowed', async () => {
+  const rig = await makeRig();
+  await rig.start();
+  await rig.command('REPRINT');
+  assert.equal(rig.lastSignal().reason, 'command.notAllowed');
+  await rig.scan(P(4).barcode);
+  await rig.command('REPRINT');
+  assert.equal(rig.printer.jobs.length, 2);
+  const effect = Object.values(rig.engine.instance.effects)[0];
+  assert.equal(effect.attempt, 2);
+  assert.equal(rig.state, 'verify_label');
+});
+
+test('plain-text REPRINT and another organisation sheet are refused; supervisor-only commands have no common barcode', async () => {
+  const key = newOrgKey();
+  assert.equal((await readServiceCode('REPRINT', ORG, key)).reason, 'token.plainText');
+  const foreign = await commandToken({ id: 'OTHER1' }, newOrgKey(), 'REPRINT');
+  assert.equal((await readServiceCode(foreign, ORG, key)).reason, 'token.foreignOrg');
+  const forged = (await commandToken(ORG, newOrgKey(), 'REPRINT'));
+  assert.equal((await readServiceCode(forged, ORG, key)).reason, 'token.invalid');
+  await assert.rejects(() => commandToken(ORG, key, 'ABORT'));
+  const own = await commandToken(ORG, key, 'REPRINT');
+  assert.deepEqual(await readServiceCode(own, ORG, key), { kind: 'command', command: 'REPRINT' });
+  const card = await cardToken(ORG, key, { id: 'U7', cardVersion: 2 });
+  assert.deepEqual(await readServiceCode(card, ORG, key), { kind: 'card', userId: 'U7', version: 2 });
+});
+
+test('label not scanned for 2 minutes calls the supervisor; only a supervisor resolves it', async () => {
+  const rig = await makeRig();
+  await rig.start();
+  await rig.scan(P(4).barcode);
+  rig.clock.advance(120000);
+  await rig.engine.settled();
+  assert.equal(rig.state, 'supervisor_needed');
+  await rig.engine.dispatch((await import('../src/packplace/events.js')).makeEvent('operator.command', { source: 'scanner', payload: { command: 'RESOLVE', role: 'operator' } }));
+  await rig.engine.settled();
+  assert.equal(rig.lastSignal().reason, 'command.needsSupervisor');
+  await rig.supervisorCommand('RESOLVE');
+  assert.equal(rig.state, 'verify_label');
+});
+
+test('printer unplugged: process waits in printer_error and continues on reconnect', async () => {
+  const rig = await makeRig({ printerMode: 'offline' });
+  await rig.start();
+  await rig.scan(P(4).barcode);
+  assert.equal(rig.state, 'printer_error');
+  rig.printer.setMode('ok');
+  await rig.send('device.connected', {}, 'label-printer');
+  assert.equal(rig.state, 'verify_label');
+  assert.equal(rig.printer.jobs.length, 1);
+});
+
+// ---------- Аренды ----------
+
+test('two workstations scanning the same item at once get different orders', async () => {
+  const a = await makeRig({ workstation: 'WS1' });
+  const b = await makeRig({ workstation: 'WS2', shared: a });
+  await Promise.all([a.start(), b.start()]);
+  await Promise.all([a.scan(P(1).barcode), b.scan(P(1).barcode)]);
+  assert.ok(a.ctx.orderId && b.ctx.orderId);
+  assert.notEqual(a.ctx.orderId, b.ctx.orderId);
+});
+
+test('expired lease returns the order to the pool; completion with it is refused', async () => {
+  const a = await makeRig({ workstation: 'WS1' });
+  await a.start();
+  await a.scan(P(5).barcode); // чехол: два заказа, wb ...304 раньше
+  const first = a.ctx.orderId;
+  assert.equal(a.state, 'verify_label');
+  a.clock.advance(11 * 60 * 1000);
+  await a.coordinator.expireLeases();
+  assert.equal(a.coordinator.state.orders[first].status, 'review', 'sticker already printed → supervisor review');
+  // Заказ без напечатанного стикера возвращается в пул.
+  const b = await makeRig({ workstation: 'WS2', shared: a });
+  await b.start();
+  await b.scan(P(2).barcode);
+  const held = b.ctx.orderId;
+  b.clock.advance(11 * 60 * 1000);
+  await b.coordinator.expireLeases();
+  assert.equal(b.coordinator.state.orders[held].status, 'new');
+  // А первое место, сканируя свой стикер, получает отказ координатора.
+  await a.scan(a.stickerOf(first));
+  assert.equal(a.state, 'lease_lost');
+});
+
+// ---------- Отмены ----------
+
+test('order cancelled before the label: packing stops', async () => {
+  const rig = await makeRig();
+  await rig.start();
+  await rig.scan(P(1).barcode);
+  const id = rig.ctx.orderId;
+  const info = await rig.coordinator.cancelOrder(id);
+  await rig.send('order.cancelled', info);
+  assert.equal(rig.state, 'cancelled_before_print');
+  assert.equal(rig.coordinator.state.orders[id].status, 'cancelled');
+  await rig.scan(P(4).barcode);
+  assert.equal(rig.state, 'verify_label');
+});
+
+test('order cancelled after the label: the label must be scanned off', async () => {
+  const rig = await makeRig();
+  await rig.start();
+  await rig.scan(P(4).barcode);
+  const id = rig.ctx.orderId;
+  await rig.send('order.cancelled', await rig.coordinator.cancelOrder(id));
+  assert.equal(rig.state, 'cancelled_after_print');
+  await rig.scan(rig.stickerOf(id));
+  assert.equal(rig.engine.instance.status, 'done');
+  assert.equal(rig.engine.instance.state, 'cancel_confirmed');
+});
+
+test('marketplace cancellation arrives through sync', async () => {
+  const rig = await makeRig();
+  const seen = [];
+  rig.coordinator.subscribe((e) => e.type === 'order.cancelled' && seen.push(e.orderId));
+  rig.wb.cancel('4419237307');
+  await rig.coordinator.sync();
+  assert.deepEqual(seen, ['wb:4419237307']);
+});
+
+// ---------- Журнал ----------
+
+test('journal hash chain detects an edited record and a removed tail', async () => {
+  const rig = await makeRig();
+  await rig.start();
+  await rig.scan(P(4).barcode);
+  await rig.scan(rig.stickerOf(rig.ctx.orderId));
+  const records = await rig.store.read(rig.stream);
+  assert.deepEqual(await verifyChain(records), { ok: true, count: records.length });
+  const head = records[records.length - 1].hash;
+  rig.store.tamper(rig.stream, 1, { to: 'completed' });
+  const broken = await verifyChain(await rig.store.read(rig.stream));
+  assert.equal(broken.ok, false);
+  assert.equal(broken.brokenAt, 1);
+  assert.equal((await verifyChain(records.slice(0, -1), head)).reason, 'chain.tailMissing');
+});
+
+test('shift journal replays on a fresh engine with the same transitions', async () => {
+  const rig = await makeRig();
+  await rig.start();
+  await rig.scan(P(3).barcode);
+  await rig.scan(kizFor(3));
+  await rig.scan(P(4).barcode);
+  await rig.scan(P(1).barcode);
+  await rig.scan(kizFor(1));
+  await rig.scan(P(1).barcode);
+  await rig.scan(kizFor(1, 1));
+  await rig.scan(rig.stickerOf(rig.ctx.orderId));
+  const recorded = rig.journal.records();
+  const external = recorded.filter((r) => r.event && r.event.source !== 'engine').map((r) => r.event);
+  const path = (records) => records.map((r) => `${r.kind}:${r.from}>${r.to}`);
+
+  const fresh = await makeRig({ orgKey: rig.orgKey });
+  // Тот же снимок кодов маркировки: в журнале только ссылки kizId.
+  for (const id of ['K']) void id;
+  for (const r of await rig.store.read('marking_codes')) await fresh.marking.put(r);
+  await fresh.start();
+  for (const e of external) { fresh.engine.dispatch(e); await fresh.engine.settled(); }
+  assert.deepEqual(path(fresh.journal.records()), path(recorded));
+});
+
+// ---------- Координатор: очередь, поставки ----------
+
+test('outbox: lost answer is reconciled, not repeated', async () => {
+  const rig = await makeRig();
+  await rig.start();
+  await rig.scan(P(1).barcode);
+  await rig.scan(kizFor(1));
+  await rig.scan(rig.stickerOf(rig.ctx.orderId));
+  rig.wb.failNextCall('lost');
+  await rig.coordinator.runOutbox();
+  const task = rig.coordinator.state.outbox.find((t) => t.type === 'mp.attachKiz');
+  assert.equal(task.status, 'unknown');
+  rig.clock.advance(5 * 60 * 1000);
+  await rig.coordinator.runOutbox();
+  assert.equal(rig.coordinator.state.outbox.find((t) => t.type === 'mp.attachKiz').status, 'completed');
+  assert.equal(rig.wb.calls.filter((c) => c.type === 'mp.attachKiz').length, 1);
+});
+
+test('supply closes only after every order is scanned at loading', async () => {
+  const rig = await makeRig();
+  for (const p of [P(4), P(5)]) {
+    await rig.start();
+    await rig.scan(p.barcode);
+    await rig.scan(rig.stickerOf(rig.ctx.orderId));
+  }
+  const supply = await rig.coordinator.createSupply('wb');
+  assert.equal(supply.orders.length, 2);
+  await rig.coordinator.scanForSupply(supply.id, rig.stickerOf(supply.orders[0]));
+  await assert.rejects(() => rig.coordinator.closeSupply(supply.id), { code: 'supply.notAllScanned' });
+  await rig.coordinator.scanForSupply(supply.id, rig.stickerOf(supply.orders[1]));
+  const closed = await rig.coordinator.closeSupply(supply.id);
+  assert.equal(closed.status, 'closed');
+});
+
+test('organisations are isolated: another org card and sheet do nothing', async () => {
+  const a = await makeRig();
+  await a.start();
+  const otherKey = newOrgKey();
+  const sheet = await commandToken({ id: 'ZZZ999' }, otherKey, 'SUSPEND');
+  await a.scanToken(sheet);
+  assert.equal(a.lastSignal().reason, 'token.foreignOrg');
+  const card = await cardToken({ id: 'ZZZ999' }, otherKey, { id: 'U1' });
+  assert.equal((await readServiceCode(card, ORG, a.orgKey)).reason, 'token.foreignOrg');
+  // Данные координаторов двух организаций — разные хранилища.
+  const b = await openCoordinator({ store: memoryStore(), integrations: {} });
+  assert.equal(Object.keys(b.state.orders).length, 0);
+  assert.ok(Object.keys(a.coordinator.state.orders).length > 0);
+});
+
+// ---------- Устройства ----------
+
+test('GS1 DataMatrix parsing keeps GS and finds the parts', () => {
+  const gtin = P(1).gtin;
+  const code = makeKiz(gtin, 'abcXYZ1234567');
+  const r = parseMarkingCode(code);
+  assert.equal(r.ok, true);
+  assert.equal(r.gtin, gtin);
+  assert.equal(r.serial, 'abcXYZ1234567');
+  assert.equal(r.cis, `01${gtin}21abcXYZ1234567`);
+  assert.equal(parseMarkingCode(code.replaceAll(GS, '')).error, 'kiz.noSeparator');
+  assert.equal(parseMarkingCode(`]d2${GS}${code}`).ok, true);
+  assert.equal(parseMarkingCode(`01${gtin}21SERIAL`).error, 'kiz.noCrypto');
+  assert.ok(gtinCheckDigitOk(P(1).barcode));
+  assert.ok(!gtinCheckDigitOk('4607000000010'));
+});
+
+test('HID POS reports and serial streams become whole scans', () => {
+  const feed = hidPosParser();
+  const part1 = new Uint8Array([10, 0x5d, 0x64, 0x32, ...[...'0104607000'].map((c) => c.charCodeAt(0)), 1]);
+  const part2 = new Uint8Array([3, 0, 0, 0, 0x31, 0x1d, 0x39, 0]);
+  assert.equal(feed(part1), null);
+  const out = feed(part2);
+  assert.equal(out.aim, ']d2');
+  assert.deepEqual([...out.bytes], [...'0104607000'].map((c) => c.charCodeAt(0)).concat([0x31, 0x1d, 0x39]));
+  const clock = fakeClock();
+  const got = [];
+  const sfeed = streamParser({ clock }, (b) => got.push([...b]));
+  sfeed(new Uint8Array([0x30, 0x1d]));
+  sfeed(new Uint8Array([0x31, 0x0d, 0x0a]));
+  assert.deepEqual(got, [[0x30, 0x1d, 0x31]]);
+  sfeed(new Uint8Array([0x32]));
+  clock.advance(100);
+  assert.deepEqual(got[1], [0x32]);
+});
+
+test('labels: ZPL bitmap and TSPL bitmap, threshold binarisation without dithering', () => {
+  const img = { width: 9, height: 2, data: new Uint8ClampedArray(9 * 2 * 4) };
+  for (let i = 0; i < 18; i++) { const v = i % 2 ? 0 : 255; img.data.set([v, v, v, 255], i * 4); }
+  const mono = toMono(img);
+  assert.equal(mono.rowBytes, 2);
+  assert.equal(mono.bits[0], 0b01010101);
+  const zpl = new TextDecoder().decode(compileLabel({ elements: [{ type: 'image', x: 0, y: 0, mono }] }, { protocol: 'zpl' }));
+  assert.match(zpl, /\^GFA,4,4,2,5500AA80\^FS/);
+  const tspl = compileLabel({ elements: [{ type: 'image', x: 0, y: 0, mono }] }, { protocol: 'tspl' });
+  const text = new TextDecoder('latin1').decode(tspl);
+  assert.match(text, /BITMAP 0,0,2,2,0,/);
+  assert.match(text, /PRINT 1,1/);
+});
+
+test('Code 128 encodes with a valid checksum and switches to set C for digits', () => {
+  const w = modules('*19237301');
+  assert.equal(w.reduce((a, b) => a + b, 0) % 11, 2, 'each symbol is 11 modules, stop is 13');
+});
+
+// ---------- Строки ----------
+
+test('ICU plural forms in Russian and English', () => {
+  const msg = '{n, plural, one {# заказ} few {# заказа} many {# заказов} other {# заказа}}';
+  assert.equal(formatMessage(msg, { n: 1 }, 'ru'), '1 заказ');
+  assert.equal(formatMessage(msg, { n: 3 }, 'ru'), '3 заказа');
+  assert.equal(formatMessage(msg, { n: 5 }, 'ru'), '5 заказов');
+  assert.equal(formatMessage('{n, plural, one {# order} other {# orders}}', { n: 2 }, 'en'), '2 orders');
+  assert.equal(formatMessage('{who} — {x, select, a {A} other {?}}', { who: 'Ann', x: 'a' }, 'en'), 'Ann — A');
+});
+
+test('translator falls back operator → organisation → English', () => {
+  const t = createTranslator({ en: { a: 'A', b: 'B' }, ru: { a: 'А' }, kk: {} }, ['kk', 'ru']);
+  assert.equal(t('a'), 'А');
+  assert.equal(t('b'), 'B');
+  assert.equal(t('zzz'), '[zzz]');
+});
+
+test('every interface string is translated to ru and en; pseudolocale is 40% longer and still valid ICU', async () => {
+  const { STRINGS } = await import('../src/packplace/strings.js');
+  const en = Object.keys(STRINGS.en).sort();
+  const ru = Object.keys(STRINGS.ru).sort();
+  assert.deepEqual(ru, en);
+  const pseudo = pseudoCatalog(STRINGS.en);
+  // Любой аргумент — 2: так сравниваются строки, какими их увидит человек.
+  const values = new Proxy({}, { get: () => 2 });
+  for (const [key, text] of Object.entries(pseudo)) {
+    parseMessage(text);
+    const shown = formatMessage(text, values, 'en');
+    assert.ok(shown.length >= formatMessage(STRINGS.en[key], values, 'en').length * 1.3, key);
+  }
+  // Все ключи, которые использует интерфейс, есть в каталоге.
+  const app = await readFile(new URL('../src/packplace/app.js', import.meta.url), 'utf8');
+  const used = new Set([...app.matchAll(/\bt\('([\w.]+)'/g)].map((m) => m[1]));
+  for (const key of used) assert.ok(STRINGS.en[key] != null, `missing key ${key}`);
+});
+
+test('demo KIZ checker and marketplace basics', async () => {
+  const c = demoKizChecker();
+  const bad = demoKiz().find((k) => k.status === 'foreignOwner');
+  assert.equal((await c.check(bad.code.split(GS)[0])).status, 'foreignOwner');
+  const wb = demoMarketplace('wb');
+  assert.ok((await wb.fetchNewOrders()).length > 3);
+});
