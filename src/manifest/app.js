@@ -61,7 +61,10 @@ const TEMPLATE = () => ({
 // Ключи, у которых есть место в форме; остальное перечисляется в «Прочих ключах».
 const FORM_KEYS = new Set(['id', 'name', 'short_name', 'description', 'lang', 'dir', 'start_url', 'scope', 'display',
   'display_override', 'orientation', 'theme_color', 'background_color', 'categories', 'icons', 'screenshots',
-  'shortcuts', 'file_handlers', 'protocol_handlers', 'translations', 'epwa']);
+  'shortcuts', 'file_handlers', 'protocol_handlers', 'translations', 'epwa', 'version']);
+
+// Ключи epwa, у которых есть место в форме (разрешения, Bonjour, выпуски).
+const EPWA_FORM_KEYS = new Set(['permissions', 'bonjour', 'release', 'min_version', 'release_notes', 'update', 'publisher_key']);
 
 // ---------- Состояние ----------
 const state = {
@@ -111,6 +114,7 @@ const ICONS = {
   handlers: `<path d="M5 2.5h6.5L15.5 6.5V17a.5.5 0 0 1-.5.5H5a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5Z" ${stroke}/><path d="m8 11 2 2 2-2M10 8v5" ${stroke}/>`,
   translations: `<path d="M3 4.5h7M6.5 3v1.5c0 3-1.5 5.5-3.5 6.5M5 7.5c.8 1.6 2.2 2.8 4 3.5M10 17l3.25-7.5L16.5 17M11.2 14.5h4.1" ${stroke}/>`,
   permissions: `<path d="M10 2.5 4 5v4.5c0 3.6 2.5 6.6 6 8 3.5-1.4 6-4.4 6-8V5l-6-2.5Z" ${stroke}/><path d="m7.5 10 1.8 1.8 3.4-3.6" ${stroke}/>`,
+  releases: `<path d="M10 2.5v9M6.5 8 10 11.5 13.5 8" ${stroke}/><path d="M3.5 12.5v3a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-3" ${stroke}/>`,
   other: `<circle cx="5" cy="10" r="1.3" fill="currentColor"/><circle cx="10" cy="10" r="1.3" fill="currentColor"/><circle cx="15" cy="10" r="1.3" fill="currentColor"/>`,
   up: `<path d="m6 12 4-4 4 4" ${stroke}/>`,
   down: `<path d="m6 8 4 4 4-4" ${stroke}/>`,
@@ -305,6 +309,7 @@ const SECTIONS = () => [
   ['handlers', T('Files & links', 'Файлы и ссылки')],
   ['translations', T('Translations', 'Переводы')],
   ['permissions', T('Pier permissions', 'Разрешения Pier')],
+  ['releases', T('Releases', 'Выпуски')],
   ['other', T('Other keys', 'Прочие ключи')],
 ];
 
@@ -788,6 +793,17 @@ function renderForm() {
       'epwa.permissions: what the app may use beyond the web. Pier lists them in the install dialog; anything not listed answers E_DENIED.',
       'epwa.permissions: что приложению можно сверх веба. Pier перечисляет их в диалоге установки; незаявленное отвечает E_DENIED.'), permissionsEditor(doc)),
 
+    section('releases', T('Releases', 'Выпуски'), T(
+      'Version and the release list: Pier keeps a local copy of the app, offers updates and can roll back. Signed releases (publisher_key) can update silently.',
+      'Версия и список выпуска: Pier держит локальную копию приложения, предлагает обновления и умеет откатывать. Подписанные выпуски (publisher_key) могут обновляться тихо.'),
+    [el('div', { class: 'grid' }, [
+      textField(['version'], 'version', { placeholder: '1.0.0', hint: T('SemVer: MAJOR.MINOR.PATCH.', 'SemVer: MAJOR.MINOR.PATCH.') }),
+      textField(['epwa', 'min_version'], 'epwa.min_version', { placeholder: '1.0.0', hint: T('Older copies update at launch.', 'Более старые копии обновятся при запуске.') }),
+      textField(['epwa', 'release'], 'epwa.release', { placeholder: '/pier-release', hint: T('Release list from “web-runtime sign”; the signature is next to it (.sig).', 'Список выпуска из «web-runtime sign»; подпись — рядом (.sig).') }),
+      selectField(['epwa', 'update'], 'epwa.update', ['prompt', 'auto'], { hint: T('auto works only for signed releases.', 'auto действует только у подписанных выпусков.') }),
+      textField(['epwa', 'release_notes'], 'epwa.release_notes', { wide: true, placeholder: '/changelog', hint: T('Text or a link: “What’s new” in the update banner.', 'Текст или ссылка: «Что нового» на плашке обновления.') }),
+      textField(['epwa', 'publisher_key'], 'epwa.publisher_key', { wide: true, placeholder: 'base64 (web-runtime keygen)', hint: T('Ed25519 public key; pinned at install — keep the private key safe.', 'Открытый ключ Ed25519; закрепляется при установке — берегите закрытый ключ.') }),
+    ])]),
     section('other', T('Other keys', 'Прочие ключи'), null, [otherKeys(doc)]),
   ];
   formNode.replaceChildren(...children);
@@ -875,7 +891,7 @@ function permissionsEditor(doc) {
 
 function otherKeys(doc) {
   const extra = Object.keys(doc).filter((k) => !FORM_KEYS.has(k));
-  const epwaExtra = doc.epwa && typeof doc.epwa === 'object' ? Object.keys(doc.epwa).filter((k) => k !== 'permissions' && k !== 'bonjour').map((k) => `epwa.${k}`) : [];
+  const epwaExtra = doc.epwa && typeof doc.epwa === 'object' ? Object.keys(doc.epwa).filter((k) => !EPWA_FORM_KEYS.has(k)).map((k) => `epwa.${k}`) : [];
   const all = [...extra, ...epwaExtra];
   return el('div', {}, [
     el('p', { class: 'card__lead', text: all.length

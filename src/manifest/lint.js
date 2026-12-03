@@ -157,6 +157,35 @@ function sameLanguage(a, b) {
   return x === y || x.split('-')[0] === y || y.split('-')[0] === x;
 }
 
+/** SemVer 2.0, строго: MAJOR.MINOR.PATCH[-pre][+build] — как AppVersion в Pier. */
+export function isSemVer(text) {
+  return typeof text === 'string'
+    && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-((0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$/.test(text);
+}
+
+/** Порядок версий SemVer (−1, 0, 1); null — не SemVer. */
+export function compareSemVer(a, b) {
+  if (!isSemVer(a) || !isSemVer(b)) return null;
+  const split = (v) => { const [core, pre] = v.split('+')[0].split(/-(.*)/s); return [core.split('.').map(Number), pre ? pre.split('.') : []]; };
+  const [ca, pa] = split(a); const [cb, pb] = split(b);
+  for (let i = 0; i < 3; i++) if (ca[i] !== cb[i]) return ca[i] < cb[i] ? -1 : 1;
+  if (!pa.length || !pb.length) return pa.length === pb.length ? 0 : (pa.length ? -1 : 1);
+  for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
+    if (pa[i] === pb[i]) continue;
+    const na = /^\d+$/.test(pa[i]); const nb = /^\d+$/.test(pb[i]);
+    if (na && nb) return Number(pa[i]) < Number(pb[i]) ? -1 : 1;
+    if (na !== nb) return na ? -1 : 1;
+    return pa[i] < pb[i] ? -1 : 1;
+  }
+  return pa.length === pb.length ? 0 : (pa.length < pb.length ? -1 : 1);
+}
+
+/** Открытый ключ Ed25519 в base64 — ровно 32 байта (`web-runtime keygen`). */
+export function isPublisherKey(text) {
+  if (typeof text !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(text.trim())) return false;
+  try { return atob(text.trim()).length === 32; } catch { return false; }
+}
+
 /**
  * Все находки сразу. `address` — адрес манифеста (http(s)) или пусто: тогда
  * база file:, как у `web-runtime check` с локальным файлом, и правила origin
@@ -262,6 +291,57 @@ export function lint(doc, { address = '', t = (en) => en } = {}) {
         `file_handlers, указывающие на другой origin, будут отброшены при установке: ${foreignHandlers.map((h) => h.action.href).join(', ')}.`));
     }
   }
+  // ---------- Pier: выпуски [pier: lint.rs release_findings] ----------
+  const epwa = isObject(doc.epwa) ? doc.epwa : {};
+  if (doc.version !== undefined && !isSemVer(doc.version)) {
+    add('warning', 'pier', 'badVersion', 'version', t(
+      '“version” is not SemVer (MAJOR.MINOR.PATCH, e.g. 1.4.0): Pier ignores it, and the app gets no snapshot or update prompts by version.',
+      '«version» не в формате SemVer (MAJOR.MINOR.PATCH, например 1.4.0): Pier его не учитывает, и у приложения не будет снимка и предложений обновиться по версии.'));
+  }
+  if (epwa.min_version !== undefined && !isSemVer(epwa.min_version)) {
+    add('warning', 'pier', 'badMinVersion', 'epwa.min_version', t('epwa.min_version is not SemVer — it is ignored.', 'epwa.min_version не в формате SemVer — он не учитывается.'));
+  }
+  if (compareSemVer(doc.version, epwa.min_version) === -1) {
+    add('warning', 'pier', 'minVersionAboveVersion', 'epwa.min_version', t(
+      `epwa.min_version (${epwa.min_version}) is above “version” (${doc.version}): no release satisfies it.`,
+      `epwa.min_version (${epwa.min_version}) выше «version» (${doc.version}): ни один выпуск ему не удовлетворит.`));
+  }
+  if (epwa.release_notes !== undefined && typeof epwa.release_notes !== 'string') {
+    add('warning', 'pier', 'badReleaseNotes', 'epwa.release_notes', t('epwa.release_notes must be a string: text or a link to the release notes.', 'epwa.release_notes должен быть строкой: текстом или ссылкой на заметки к выпуску.'));
+  }
+  if (epwa.update !== undefined && epwa.update !== 'prompt' && epwa.update !== 'auto') {
+    add('warning', 'pier', 'badUpdateMode', 'epwa.update', t('epwa.update is “prompt” or “auto”; anything else means “prompt”.', 'epwa.update — «prompt» или «auto»; любое другое значение считается «prompt».'));
+  }
+  const hasKey = isPublisherKey(epwa.publisher_key);
+  if (epwa.publisher_key !== undefined && !hasKey) {
+    add('error', 'pier', 'badPublisherKey', 'epwa.publisher_key', t(
+      'epwa.publisher_key is not an Ed25519 public key (32 bytes, base64) — create one with “web-runtime keygen”.',
+      'epwa.publisher_key — не открытый ключ Ed25519 (32 байта в base64); создать ключ: «web-runtime keygen».'));
+  }
+  if (epwa.update === 'auto' && !hasKey) {
+    add('warning', 'pier', 'autoUpdateUnsigned', 'epwa.update', t(
+      'epwa.update: “auto” works only for signed releases (epwa.publisher_key); without a key every update waits for the user.',
+      'epwa.update: «auto» действует только у подписанных выпусков (epwa.publisher_key); без ключа каждое обновление ждёт согласия пользователя.'));
+  }
+  if (typeof epwa.release === 'string' && isNetwork) {
+    const list = resolve(epwa.release, manifestURL.href);
+    if (list && !sameOrigin(list, manifestURL)) {
+      add('warning', 'pier', 'foreignRelease', 'epwa.release', t(
+        'epwa.release points at another origin and is ignored: the release list must live on the app’s own site.',
+        'epwa.release указывает на другой origin и не учитывается: список выпуска должен лежать на сайте приложения.'));
+    }
+  }
+  if (hasKey && epwa.release === undefined) {
+    add('warning', 'pier', 'publisherKeyWithoutRelease', 'epwa.publisher_key', t(
+      'epwa.publisher_key is set but there is no epwa.release: there is nothing to sign — publish a release list with “web-runtime sign”.',
+      'Задан epwa.publisher_key, но нет epwa.release: подписывать нечего — опубликуйте список выпуска через «web-runtime sign».'));
+  }
+  if (isSemVer(doc.version) && epwa.release === undefined) {
+    add('info', 'pier', 'versionWithoutRelease', 'version', t(
+      '“version” without epwa.release: Pier shows “site updated” when the version changes, but keeps no snapshot of the app (it loads from the site each time).',
+      '«version» без epwa.release: Pier покажет «сайт обновился» при смене версии, но снимка приложения не держит (оно каждый раз грузится с сайта).'));
+  }
+
   const display = str(doc.display);
   if (display !== null && display !== 'standalone') {
     add('warning', 'pier', 'displayNotStandalone', 'display', t(
