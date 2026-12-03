@@ -243,6 +243,8 @@ function renderPage(template, apps, lang) {
         mac: 'https://github.com/pier-web/pier/releases/latest/download/Pier.dmg',
         windows: 'https://github.com/pier-web/pier/releases/latest/download/Pier-Setup-x64.exe',
         windowsArm: 'https://github.com/pier-web/pier/releases/latest/download/Pier-Setup-arm64.exe',
+        linux: 'https://github.com/pier-web/pier/releases/latest/download/Pier-linux-x86_64.deb',
+        linuxTar: 'https://github.com/pier-web/pier/releases/latest/download/Pier-linux-x86_64.tar.gz',
       },
       catalogURL: 'https://github.com/pier-web/apps/blob/main/catalog.json' }).replace(/</g, '\\u003c'),
   };

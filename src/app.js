@@ -118,17 +118,24 @@ function renderNav(current) {
   );
 }
 search.placeholder = ui.search;
-// Pier выпускается для Mac и Windows; для Linux выпуска пока нет — карточки там нет.
+// Карточка «Скачать Pier» — под ОС посетителя.
 const hostOS = document.documentElement.dataset.os;
-if (!inPier && (hostOS === 'mac' || hostOS === 'windows')) {
-  const windows = hostOS === 'windows';
+const pierCard = {
+  mac: { title: ui.pierTitle, href: data.pierDownload.mac },
+  // x64-установщик работает и на ARM под эмуляцией; родной ARM64 — отдельной ссылкой.
+  windows: { title: ui.pierTitleWindows, href: data.pierDownload.windows, alt: [data.pierDownload.windowsArm, ui.pierArm] },
+  // .deb ставит зависимости (webkit2gtk) сам; остальным — папка в tar.gz.
+  linux: { title: ui.pierTitleLinux, href: data.pierDownload.linux, note: ui.pierLinuxNote, alt: [data.pierDownload.linuxTar, ui.pierTar] },
+}[hostOS];
+// Android тоже сообщает «Linux», но Pier для телефона нет.
+if (!inPier && pierCard && !/Android/i.test(navigator.userAgent)) {
   document.getElementById('sidebarFoot').append(el('div', { class: 'pierCard' }, [
     el('img', { src: root + 'icon-512.png', alt: '' }),
-    el('b', { text: windows ? ui.pierTitleWindows : ui.pierTitle }),
+    el('b', { text: pierCard.title }),
     el('p', { text: ui.pierLine }),
-    el('a', { class: 'pill pill--big', href: windows ? data.pierDownload.windows : data.pierDownload.mac, text: ui.pierButton }),
-    // x64-установщик работает и на ARM под эмуляцией; родной ARM64 — отдельной ссылкой.
-    windows ? el('a', { class: 'pierCard__alt', href: data.pierDownload.windowsArm, text: ui.pierArm }) : '',
+    el('a', { class: 'pill pill--big', href: pierCard.href, text: ui.pierButton }),
+    pierCard.note ? el('p', { class: 'pierCard__alt', text: pierCard.note }) : '',
+    pierCard.alt ? el('a', { class: 'pierCard__alt', href: pierCard.alt[0], text: pierCard.alt[1] }) : '',
   ]));
 }
 
@@ -272,7 +279,7 @@ function viewApp(app) {
       fact(ui.category, category(app.categories[0]), app.categories.length > 1 ? app.categories.slice(1).map(category).join(', ') : ''),
       fact(ui.access, perms.length ? plural(perms.length, ui.permissionWords) : ui.accessNone),
       fact(ui.website, host(app)),
-      fact(ui.runsOn, ui.runsOnValue, 'macOS 14+, Windows 10+'),
+      fact(ui.runsOn, ui.runsOnValue, 'macOS 14+, Windows 10+, Linux (WebKitGTK 4.1)'),
     ]),
     // Скриншоты сборка уже скачала в shots/; подпись манифеста — в alt, не под картинкой.
     app.screenshots?.length ? el('div', { class: 'shots' }, app.screenshots.map((shot) =>
