@@ -388,6 +388,7 @@ async function login(user, how = 'card') {
   view = user.role === 'operator' ? 'operator' : (view === 'operator' ? 'operator' : 'console');
   ui.pin = '';
   ui.pinUser = null;
+  clearFeedback();
   touchIdle();
   render();
 }
@@ -396,6 +397,7 @@ async function logout(reason = 'logout') {
   if (session) await journal.append({ kind: 'session', action: reason, user: session.user.id, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
   session = null;
   supervisor = null;
+  clearFeedback();
   sound.stopRepeat();
   setLanguage(deviceLang);
   view = 'login';
@@ -413,6 +415,13 @@ async function endShift() {
   await startEngine();
   await logout('endShift');
   toast(t('shift.ended'));
+}
+
+/** Сбросить красный экран и причину отказа: они относятся к прошлому действию, а не к новому сеансу. */
+function clearFeedback() {
+  ui.flash = null;
+  ui.reason = null;
+  ui.reasonParams = null;
 }
 
 const roleRank = { operator: 1, signer: 1, auditor: 1, supervisor: 2, admin: 3, owner: 4 };
@@ -771,6 +780,8 @@ function renderLogin() {
 const initials = (name) => String(name || '?').split(/\s+/).map((p) => p[0]).join('').slice(0, 2).toUpperCase();
 
 async function pinKey(k) {
+  // Новая попытка — старая ошибка («неверный PIN») больше не актуальна.
+  clearFeedback();
   if (k === 'back') ui.pin = ui.pin.slice(0, -1);
   else if (k === 'ok') {
     if (await checkPin(ui.pin, ui.pinUser.pin)) { await login(ui.pinUser, 'pin'); return; }
