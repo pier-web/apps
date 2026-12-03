@@ -123,9 +123,10 @@ const hostOS = document.documentElement.dataset.os;
 const pierCard = {
   mac: { title: ui.pierTitle, href: data.pierDownload.mac },
   // x64-установщик работает и на ARM под эмуляцией; родной ARM64 — отдельной ссылкой.
-  windows: { title: ui.pierTitleWindows, href: data.pierDownload.windows, alt: [data.pierDownload.windowsArm, ui.pierArm] },
-  // .deb ставит зависимости (webkit2gtk) сам; остальным — папка в tar.gz.
-  linux: { title: ui.pierTitleLinux, href: data.pierDownload.linux, note: ui.pierLinuxNote, alt: [data.pierDownload.linuxTar, ui.pierTar] },
+  windows: { title: ui.pierTitleWindows, href: data.pierDownload.windows, alt: [[data.pierDownload.windowsArm, ui.pierArm]] },
+  // AppImage — один файл для любого дистрибутива, обновляется сам; пакеты — для своих систем.
+  linux: { title: ui.pierTitleLinux, href: data.pierDownload.linux, note: ui.pierLinuxNote,
+    alt: [[data.pierDownload.linuxDeb, ui.pierDeb], [data.pierDownload.linuxRpm, ui.pierRpm]] },
 }[hostOS];
 // Android тоже сообщает «Linux», но Pier для телефона нет.
 if (!inPier && pierCard && !/Android/i.test(navigator.userAgent)) {
@@ -135,7 +136,7 @@ if (!inPier && pierCard && !/Android/i.test(navigator.userAgent)) {
     el('p', { text: ui.pierLine }),
     el('a', { class: 'pill pill--big', href: pierCard.href, text: ui.pierButton }),
     pierCard.note ? el('p', { class: 'pierCard__alt', text: pierCard.note }) : '',
-    pierCard.alt ? el('a', { class: 'pierCard__alt', href: pierCard.alt[0], text: pierCard.alt[1] }) : '',
+    ...(pierCard.alt || []).map(([href, text]) => el('a', { class: 'pierCard__alt', href, text })),
   ]));
 }
 
