@@ -59,7 +59,7 @@ const fail = [];
 // 1. От товара: вход по пропуску, сборка заказа.
 await open('');
 await go(6);
-const made = () => js(`[...document.querySelectorAll('.counter')].find((c) => /собрано/.test(c.textContent))?.querySelector('b')?.textContent`);
+const made = () => js(`[...document.querySelectorAll('.foot__counts span')].find((c) => /собрано/.test(c.textContent))?.querySelector('b')?.textContent`);
 await done('от товара');
 if (!(Number(await made()) >= 1)) fail.push('fbs-packing');
 // 2–4. Остальные процессы. Возвратам нужен отгруженный заказ — его даёт шаг 1 в той же вкладке не

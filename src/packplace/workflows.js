@@ -27,6 +27,13 @@ export const fbsPacking = {
     kizId: 'string?',
   },
   initial: 'await_product',
+  // Шаги линии для экрана оператора: какие состояния к какому шагу относятся.
+  stages: [
+    { id: 'item', title: 'stage.item', states: ['await_product', 'match_order', 'await_item', 'add_item', 'no_order', 'next_task', 'no_task'] },
+    { id: 'kiz', title: 'stage.kiz', states: ['await_kiz', 'check_kiz', 'kiz_quarantine', 'kiz_unavailable'], optional: 'marked' },
+    { id: 'label', title: 'stage.label', states: ['print_label', 'printer_error'] },
+    { id: 'verify', title: 'stage.verify', states: ['verify_label', 'supervisor_needed', 'finish_order', 'lease_lost'] },
+  ],
   // Отмена заказа приходит в любой момент сборки (ТЗ 6.1).
   on: {
     'order.cancelled': [
@@ -309,6 +316,7 @@ export const fbsPacking = {
       'pack.cancelledBeforePrint': 'Order cancelled. Return the items to the shelf and scan the next item',
       'pack.cancelledAfterPrint': 'Order cancelled. Peel off the label and scan it',
       'pack.cancelConfirmed': 'Cancelled label removed',
+      'stage.item': 'Item', 'stage.kiz': 'Marking code', 'stage.label': 'Label', 'stage.verify': 'Label scan',
     },
     ru: {
       'pack.scanProduct': 'Отсканируйте товар',
@@ -332,6 +340,7 @@ export const fbsPacking = {
       'pack.cancelledBeforePrint': 'Заказ отменён. Верните товар на полку и отсканируйте следующий',
       'pack.cancelledAfterPrint': 'Заказ отменён. Снимите стикер и отсканируйте его',
       'pack.cancelConfirmed': 'Стикер отменённого заказа снят',
+      'stage.item': 'Товар', 'stage.kiz': 'Код маркировки', 'stage.label': 'Стикер', 'stage.verify': 'Скан стикера',
     },
   },
 };
@@ -397,6 +406,12 @@ export const returnsFlow = {
   version: 1,
   context: { parcel: 'string?', returnId: 'string?', barcode: 'string?', kizId: 'string?' },
   initial: 'await_parcel',
+  stages: [
+    { id: 'parcel', title: 'stage.parcel', states: ['await_parcel', 'open_return', 'no_parcel'] },
+    { id: 'item', title: 'stage.item', states: ['await_item', 'add_item'] },
+    { id: 'kiz', title: 'stage.kiz', states: ['await_kiz', 'add_kiz'] },
+    { id: 'condition', title: 'stage.condition', states: ['await_condition', 'set_good', 'set_defect', 'set_wrong', 'to_quarantine', 'close_return'] },
+  ],
   states: {
     await_parcel: {
       prompt: 'ret.scanParcel', icon: 'label',
@@ -485,13 +500,13 @@ export const returnsFlow = {
       'ret.scanParcel': 'Scan the label of the returned parcel', 'ret.finding': 'Finding the order…', 'ret.noParcel': 'No shipped order with this label. Scan another parcel',
       'ret.scanItem': 'Scan an item from the parcel', 'ret.condition': 'Assess the item: scan GOOD, DEFECT or WRONG ITEM',
       'ret.toQuarantine': 'Put the item in quarantine. Scan the next item, or the parcel label to finish',
-      'ret.done': 'Return registered', 'pack.checking': 'Checking…', 'pack.scanKiz': 'Scan the marking code', 'pack.checkingKiz': 'Checking the code…', 'pack.finishing': 'Finishing…',
+      'ret.done': 'Return registered', 'stage.parcel': 'Parcel', 'stage.item': 'Item', 'stage.kiz': 'Marking code', 'stage.condition': 'Condition', 'pack.checking': 'Checking…', 'pack.scanKiz': 'Scan the marking code', 'pack.checkingKiz': 'Checking the code…', 'pack.finishing': 'Finishing…',
     },
     ru: {
       'ret.scanParcel': 'Отсканируйте стикер возвращённого отправления', 'ret.finding': 'Ищу заказ…', 'ret.noParcel': 'Отгруженного заказа с этим стикером нет. Отсканируйте другое отправление',
       'ret.scanItem': 'Отсканируйте товар из отправления', 'ret.condition': 'Оцените товар: отсканируйте «Годен», «Брак» или «Не тот товар»',
       'ret.toQuarantine': 'Положите товар в карантин. Отсканируйте следующий товар или стикер отправления, чтобы закончить',
-      'ret.done': 'Возврат принят', 'pack.checking': 'Проверяю…', 'pack.scanKiz': 'Отсканируйте код маркировки', 'pack.checkingKiz': 'Проверяю код…', 'pack.finishing': 'Завершаю…',
+      'ret.done': 'Возврат принят', 'stage.parcel': 'Отправление', 'stage.item': 'Товар', 'stage.kiz': 'Код маркировки', 'stage.condition': 'Состояние', 'pack.checking': 'Проверяю…', 'pack.scanKiz': 'Отсканируйте код маркировки', 'pack.checkingKiz': 'Проверяю код…', 'pack.finishing': 'Завершаю…',
     },
   },
 };

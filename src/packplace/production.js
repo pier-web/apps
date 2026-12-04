@@ -143,6 +143,12 @@ export const productionPacking = {
   version: 1,
   context: { barcode: 'string?', minG: 'number?', maxG: 'number?', grams: 'number?', code: 'string?', raw: 'string?', kind: 'string?' },
   initial: 'identify',
+  stages: [
+    { id: 'product', title: 'stage.product', states: ['identify', 'load_spec'] },
+    { id: 'weight', title: 'stage.weight', states: ['await_weight', 'out_of_range', 'rework', 'scrap'] },
+    { id: 'mark', title: 'stage.mark', states: ['assign_code', 'no_codes', 'print_label', 'printer_error'] },
+    { id: 'verify', title: 'stage.verify', states: ['verify_mark', 'supervisor_needed', 'register'] },
+  ],
   states: {
     identify: {
       prompt: 'prod.scanProduct', icon: 'product',
@@ -243,6 +249,7 @@ export const productionPacking = {
       'prod.outOfRange': 'Out of tolerance. Adjust and weigh again, or scan REWORK or SCRAP', 'prod.rejected': 'Recorded. Take the product away',
       'prod.assigning': 'Assigning the code…', 'prod.noCodes': 'No marking codes left for this product. Call the supervisor',
       'prod.verify': 'Apply the label and scan the marking', 'prod.done': 'Product registered',
+      'stage.product': 'Product', 'stage.weight': 'Weight', 'stage.mark': 'Marking', 'stage.verify': 'Mark check',
       'pack.printing': 'Printing the label…', 'pack.supervisorNeeded': 'Call the shift supervisor', 'pack.printerError': 'Printer is not responding. Check it and scan REPRINT', 'pack.finishing': 'Finishing…',
     },
     ru: {
@@ -250,6 +257,7 @@ export const productionPacking = {
       'prod.outOfRange': 'Вне допуска. Исправьте и взвесьте снова или отсканируйте «Переработка» или «Брак»', 'prod.rejected': 'Записано. Уберите изделие',
       'prod.assigning': 'Назначаю код…', 'prod.noCodes': 'Коды маркировки для этого изделия закончились. Позовите старшего',
       'prod.verify': 'Нанесите этикетку и отсканируйте маркировку', 'prod.done': 'Изделие зарегистрировано',
+      'stage.product': 'Изделие', 'stage.weight': 'Вес', 'stage.mark': 'Маркировка', 'stage.verify': 'Проверка маркировки',
       'pack.printing': 'Печатаю этикетку…', 'pack.supervisorNeeded': 'Позовите старшего смены', 'pack.printerError': 'Принтер не отвечает. Проверьте его и отсканируйте «Повтор печати»', 'pack.finishing': 'Завершаю…',
     },
   },

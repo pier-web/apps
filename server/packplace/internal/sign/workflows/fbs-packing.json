@@ -10,6 +10,50 @@
     "kizId": "string?"
   },
   "initial": "await_product",
+  "stages": [
+    {
+      "id": "item",
+      "title": "stage.item",
+      "states": [
+        "await_product",
+        "match_order",
+        "await_item",
+        "add_item",
+        "no_order",
+        "next_task",
+        "no_task"
+      ]
+    },
+    {
+      "id": "kiz",
+      "title": "stage.kiz",
+      "states": [
+        "await_kiz",
+        "check_kiz",
+        "kiz_quarantine",
+        "kiz_unavailable"
+      ],
+      "optional": "marked"
+    },
+    {
+      "id": "label",
+      "title": "stage.label",
+      "states": [
+        "print_label",
+        "printer_error"
+      ]
+    },
+    {
+      "id": "verify",
+      "title": "stage.verify",
+      "states": [
+        "verify_label",
+        "supervisor_needed",
+        "finish_order",
+        "lease_lost"
+      ]
+    }
+  ],
   "on": {
     "order.cancelled": [
       {
@@ -524,7 +568,11 @@
       "pack.aborted": "Packing cancelled. Return the items to the shelf",
       "pack.cancelledBeforePrint": "Order cancelled. Return the items to the shelf and scan the next item",
       "pack.cancelledAfterPrint": "Order cancelled. Peel off the label and scan it",
-      "pack.cancelConfirmed": "Cancelled label removed"
+      "pack.cancelConfirmed": "Cancelled label removed",
+      "stage.item": "Item",
+      "stage.kiz": "Marking code",
+      "stage.label": "Label",
+      "stage.verify": "Label scan"
     },
     "ru": {
       "pack.scanProduct": "Отсканируйте товар",
@@ -547,7 +595,11 @@
       "pack.aborted": "Сборка отменена. Верните товар на полку",
       "pack.cancelledBeforePrint": "Заказ отменён. Верните товар на полку и отсканируйте следующий",
       "pack.cancelledAfterPrint": "Заказ отменён. Снимите стикер и отсканируйте его",
-      "pack.cancelConfirmed": "Стикер отменённого заказа снят"
+      "pack.cancelConfirmed": "Стикер отменённого заказа снят",
+      "stage.item": "Товар",
+      "stage.kiz": "Код маркировки",
+      "stage.label": "Стикер",
+      "stage.verify": "Скан стикера"
     }
   }
 }

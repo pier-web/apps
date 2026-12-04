@@ -8,6 +8,45 @@
     "kizId": "string?"
   },
   "initial": "await_parcel",
+  "stages": [
+    {
+      "id": "parcel",
+      "title": "stage.parcel",
+      "states": [
+        "await_parcel",
+        "open_return",
+        "no_parcel"
+      ]
+    },
+    {
+      "id": "item",
+      "title": "stage.item",
+      "states": [
+        "await_item",
+        "add_item"
+      ]
+    },
+    {
+      "id": "kiz",
+      "title": "stage.kiz",
+      "states": [
+        "await_kiz",
+        "add_kiz"
+      ]
+    },
+    {
+      "id": "condition",
+      "title": "stage.condition",
+      "states": [
+        "await_condition",
+        "set_good",
+        "set_defect",
+        "set_wrong",
+        "to_quarantine",
+        "close_return"
+      ]
+    }
+  ],
   "states": {
     "await_parcel": {
       "prompt": "ret.scanParcel",
@@ -273,6 +312,10 @@
       "ret.condition": "Assess the item: scan GOOD, DEFECT or WRONG ITEM",
       "ret.toQuarantine": "Put the item in quarantine. Scan the next item, or the parcel label to finish",
       "ret.done": "Return registered",
+      "stage.parcel": "Parcel",
+      "stage.item": "Item",
+      "stage.kiz": "Marking code",
+      "stage.condition": "Condition",
       "pack.checking": "Checking…",
       "pack.scanKiz": "Scan the marking code",
       "pack.checkingKiz": "Checking the code…",
@@ -286,6 +329,10 @@
       "ret.condition": "Оцените товар: отсканируйте «Годен», «Брак» или «Не тот товар»",
       "ret.toQuarantine": "Положите товар в карантин. Отсканируйте следующий товар или стикер отправления, чтобы закончить",
       "ret.done": "Возврат принят",
+      "stage.parcel": "Отправление",
+      "stage.item": "Товар",
+      "stage.kiz": "Код маркировки",
+      "stage.condition": "Состояние",
       "pack.checking": "Проверяю…",
       "pack.scanKiz": "Отсканируйте код маркировки",
       "pack.checkingKiz": "Проверяю код…",

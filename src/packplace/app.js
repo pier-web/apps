@@ -1169,11 +1169,23 @@ function renderLogin() {
   return el('div', { class: 'login' }, [
     topBar(),
     el('main', { class: `login__main${ui.flash === 'wrong' ? ' is-wrong' : ''}` }, [
-      el('div', { class: 'login__scan' }, [icon('scanner', 64), el('h1', { class: 'prompt', text: t('login.scanCard') }), ui.reason && el('p', { class: 'reason', text: reasonText(ui.reason) })]),
-      el('p', { class: 'login__or', text: t('login.orPin') }),
-      pad,
+      el('section', { class: 'login__intro' }, [
+        el('p', { class: 'login__org', text: cfg.org.name }),
+        el('h1', { class: 'login__ws', text: cfg.workstation.name || cfg.workstation.id }),
+        el('p', { class: 'login__what', text: t('login.what') }),
+        el('div', { class: 'login__scan' }, [icon('scanner', 28), el('span', { text: t('login.scanCard') })]),
+        ui.reason && el('p', { class: 'reason', text: reasonText(ui.reason) }),
+        cfg.demo && el('ol', { class: 'guide', 'aria-label': t('guide.title') }, [
+          el('li', {}, [el('b', { text: t('guide.1.title') }), el('span', { text: t('guide.1.text') })]),
+          el('li', {}, [el('b', { text: t('guide.2.title') }), el('span', { text: t('guide.2.text') })]),
+          el('li', {}, [el('b', { text: t('guide.3.title') }), el('span', { text: t('guide.3.text') })]),
+        ]),
+      ]),
+      el('section', { class: 'login__who' }, [
+        el('h2', { text: ui.pinUser ? t('login.pinFor', { name: ui.pinUser.name }) : t('login.who') }),
+        pad,
+      ]),
     ]),
-    cfg.demo && el('p', { class: 'login__demo', text: t('login.demoHint') }),
   ]);
 }
 
@@ -1265,28 +1277,45 @@ function renderOperator() {
     el('button', { class: 'link', type: 'button', text: t('super.done'), onclick: () => { supervisor = null; render(); } }),
   ]) : null;
 
-  return el('div', { class: `op op--${tone}` }, [
+  // Рельс линии: шаги процесса, пройденные, текущий и ненужный (товар без маркировки).
+  const stages = engine.definition.stages || [];
+  const finished = type === 'final' || ui.flash === 'done';
+  const cur = finished ? stages.length : stages.findIndex((st) => st.states.includes(inst?.state));
+  const skipKiz = (st) => st.optional === 'marked' && order && !order.items.some((it) => it.product?.marked);
+  const rail = stages.length ? el('ol', { class: 'line', 'aria-label': t('line.label') }, stages.map((st, i) => {
+    const status = skipKiz(st) ? 'skip' : i < cur ? 'done' : i === cur ? 'now' : 'next';
+    return el('li', { class: `line__step is-${status}`, 'aria-current': status === 'now' ? 'step' : null }, [
+      el('span', { class: 'line__mark' }, status === 'done' ? icon('done', 18) : el('span', { text: String(i + 1) })),
+      el('span', { class: 'line__title', text: tp(st.title) }),
+    ]);
+  })) : null;
+  const needsSupervisor = state.requires === 'supervisor';
+  const toneClass = needsSupervisor && !ui.flash ? 'super' : tone;
+
+  return el('div', { class: `op op--${toneClass}` }, [
     topBar([
+      el('span', { class: 'chip-wf', text: t(`workflow.${engine.definition.id}`) }),
       el('span', { class: 'who' }, [el('span', { class: 'avatar', text: initials(session.user.name) }), el('span', { text: session.user.name })]),
       can('console') && el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => { view = 'console'; render(); }, text: t('nav.console') }),
     ]),
-    el('div', { class: 'counters' }, [
-      el('div', { class: 'counter counter--wf' }, [el('b', { text: t(`workflow.${engine.definition.id}`) }), el('span', { text: t('workflow.label') })]),
-      counter(t('pack.counterDone'), ui.done),
-      counter(t('pack.counterLeft'), remaining),
-      counter(t('pack.counterBlocked'), ui.rejected),
-    ]),
+    rail,
     el('main', { class: 'op__main' }, [
-      el('div', { class: 'step' }, [
-        el('span', { class: 'step__icon' }, icon(deviceProblem && type !== 'error' ? deviceProblem : ui.flash === 'done' ? 'done' : state.icon || 'product', 96)),
-        el('h1', { class: 'prompt', 'aria-live': 'assertive', text: ui.flash === 'done' ? tp('pack.done') : prompt }),
+      el('section', { class: 'task' }, [
+        el('span', { class: 'task__icon' }, icon(deviceProblem && type !== 'error' ? deviceProblem : ui.flash === 'done' ? 'done' : needsSupervisor ? 'supervisor' : state.icon || 'product', 56)),
+        el('h1', { class: 'prompt', 'aria-live': 'assertive', text: ui.flash === 'done' ? tp(engine.definition.states[inst?.state]?.prompt || 'pack.done') : prompt }),
         ui.reason && ui.flash !== 'done' && el('p', { class: 'reason', text: reasonText(ui.reason, ui.reasonParams) }),
       ]),
-      (card || items) && el('div', { class: 'op__order' }, [el('div', { class: 'op__stack' }, [card, items]), paper]),
-      weighPanel && el('div', { class: 'op__order' }, [weighPanel, emulatorPrinter() && ui.labels[0] && inst?.ctx?.code && ui.labels[0].code === inst.ctx.code ? el('figure', { class: 'out' }, [labelPaper(ui.labels[0]), el('figcaption', { text: t('emu.labelOut') })]) : null]),
+      (card || items || weighPanel) && el('aside', { class: 'work' }, [card, items, weighPanel, paper || (weighPanel && emulatorPrinter() && ui.labels[0] && inst?.ctx?.code && ui.labels[0].code === inst.ctx.code ? el('figure', { class: 'out' }, [labelPaper(ui.labels[0]), el('figcaption', { text: t('emu.labelOut') })]) : null)]),
     ]),
     supervisorPanel,
-    el('footer', { class: 'ticker' }, ui.lastScans.map((s) => el('span', { class: `tick tick--${s.kind}` }, [el('time', { text: fmtTime(s.at) }), el('span', { text: s.text })]))),
+    el('footer', { class: 'foot' }, [
+      el('div', { class: 'foot__counts' }, [
+        el('span', {}, [el('b', { text: String(ui.done) }), ' ', t('pack.counterDone')]),
+        el('span', {}, [el('b', { text: String(remaining) }), ' ', t('pack.counterLeft')]),
+        el('span', { class: ui.rejected ? 'is-bad' : '' }, [el('b', { text: String(ui.rejected) }), ' ', t('pack.counterBlocked')]),
+      ]),
+      el('div', { class: 'foot__scans', 'aria-label': t('line.lastScans') }, ui.lastScans.slice(0, 4).map((x) => el('span', { class: `tick tick--${x.kind}` }, [el('time', { text: fmtTime(x.at) }), el('code', { text: x.text })]))),
+    ]),
   ]);
 }
 
@@ -1325,6 +1354,13 @@ const productMeta = (p) => [productColor(p), p.size].filter((x) => x && x !== '�
 
 // ----- Консоль -----
 const TABS = ['orders', 'production', 'returns', 'marking', 'signature', 'supplies', 'journal', 'devices', 'sheet', 'users', 'integrations', 'settings'];
+// Группы консоли: работа смены, подпись, история и настройка места — разные задачи разных людей.
+const TAB_GROUPS = [
+  ['shift', ['orders', 'supplies', 'returns', 'production']],
+  ['gismt', ['marking', 'signature']],
+  ['history', ['journal']],
+  ['setup', ['devices', 'users', 'sheet', 'integrations', 'settings']],
+];
 function renderConsole() {
   const tabs = TABS.filter((tab) => can(tab === 'supplies' || tab === 'returns' || tab === 'production' ? 'orders' : tab === 'marking' ? 'journal' : tab));
   const gs = gismt.status();
@@ -1342,10 +1378,40 @@ function renderConsole() {
     ['grace', 'expired', 'none', 'invalid', 'unchecked', 'seats'].includes(licenseNow().state) && roleRank[session.user.role] >= 3 && el('button', { class: 'alert', type: 'button', onclick: () => { consoleTab = 'settings'; render(); } }, [icon('lock', 18), el('span', { text: t(`license.banner.${licenseNow().state}`, { date: licenseNow().graceUntil ? fmtDateTime(licenseNow().graceUntil) : '' }) })]),
     (gs.state === 'expiring' || gs.state === 'expired') && roleRank[session.user.role] >= 2 && el('button', { class: 'alert', type: 'button', onclick: () => { consoleTab = 'signature'; render(); } }, [icon('kiz', 18), el('span', { text: t(`signature.toast.${gs.state}`) })]),
     el('div', { class: 'console__body' }, [
-      el('nav', { class: 'tabs', 'aria-label': t('nav.console') }, tabs.map((tab) => el('button', { class: `tab${tab === consoleTab ? ' is-on' : ''}`, type: 'button', onclick: () => { consoleTab = tab; ui.supplyScan = null; render(); }, text: t(`tab.${tab}`) }))),
-      el('section', { class: 'panel' }, body()),
+      el('nav', { class: 'tabs', 'aria-label': t('nav.console') }, TAB_GROUPS.map(([group, list]) => {
+        const visible = list.filter((tab) => tabs.includes(tab));
+        if (!visible.length) return null;
+        return el('div', { class: 'tabs__group' }, [
+          el('p', { class: 'tabs__title', text: t(`tabgroup.${group}`) }),
+          ...visible.map((tab) => el('button', { class: `tab${tab === consoleTab ? ' is-on' : ''}`, type: 'button', 'aria-current': tab === consoleTab ? 'page' : null, onclick: () => { consoleTab = tab; ui.supplyScan = null; render(); } }, [
+            el('span', { text: t(`tab.${tab}`) }),
+            badgeFor(tab),
+          ])),
+        ]);
+      })),
+      el('section', { class: 'panel' }, withLead(body(), el('p', { class: 'panel__lead', text: t(`tablead.${consoleTab}`) }))),
     ]),
   ]);
+}
+
+/** Описание страницы — сразу под заголовком, а не над ним. */
+function withLead(content, lead) {
+  const list = [].concat(content).filter(Boolean);
+  const at = list.findIndex((n) => n?.classList?.contains('panel__head'));
+  if (at < 0) return [lead, ...list];
+  return [...list.slice(0, at + 1), lead, ...list.slice(at + 1)];
+}
+
+/** Сколько ждёт внимания на вкладке — чтобы старший видел, куда идти, не открывая всё подряд. */
+function badgeFor(tab) {
+  const s = coordinator.state;
+  const n = tab === 'orders' ? Object.values(s.orders).filter((o) => o.status === 'review').length + (s.conflicts?.length || 0)
+    : tab === 'returns' ? Object.values(s.returns || {}).filter((r) => r.status === 'quarantine').length
+      : tab === 'marking' ? Object.values(s.marking || {}).filter((m) => m.status === 'quarantine' && !m.decision).length
+        : tab === 'signature' ? Object.values(s.documents || {}).filter((d) => d.status === 'draft').length
+          : tab === 'supplies' ? Object.values(s.orders).filter((o) => o.status === 'assembled' && !o.supplyId).length
+            : 0;
+  return n ? el('span', { class: 'tab__badge', text: String(n) }) : null;
 }
 
 function table(headers, rows, empty) {
@@ -2175,20 +2241,26 @@ function renderEmulator() {
   const last = ui.labels[0];
   const stickers = Object.values(s.orders).filter((o) => o.sticker && ['leased', 'assembled', 'in_supply', 'cancelled', 'review'].includes(o.status)).slice(0, 8);
   const pc = cfg.workstation.printerConfig;
+  // Главный скан — первая кнопка «сейчас», крупно; остальные варианты — рядом, мельче.
+  const [primary, ...alts] = now;
+  if (primary) primary.classList.add('scanbtn');
   return el('div', { class: 'emu' }, [
-    el('header', { class: 'emu__head' }, [icon('flask', 18), el('b', { text: t('emu.title') }), el('button', { class: 'icon-btn', type: 'button', 'aria-label': t('common.close'), onclick: () => { emulatorOpen = false; render(); } }, icon('close', 16))]),
-    el('p', { class: 'emu__note', text: t('emu.note') }),
-    title && el('section', { class: 'emu__now' }, [
-      el('h4', { text: t('emu.nowTitle') }),
-      el('p', { class: 'emu__task', text: title }),
-      el('div', { class: 'chips' }, now.length ? now : el('span', { class: 'muted', text: '—' })),
+    el('header', { class: 'emu__head' }, [
+      el('span', { class: 'emu__beam', 'aria-hidden': 'true' }),
+      el('div', {}, [el('b', { text: t('emu.title') }), el('p', { class: 'emu__note', text: t('emu.note') })]),
+      el('button', { class: 'icon-btn', type: 'button', 'aria-label': t('common.close'), onclick: () => { emulatorOpen = false; render(); } }, icon('close', 16)),
     ]),
-    wrong.length ? el('section', { class: 'emu__sec' }, [el('h4', { text: t('emu.mistakes') }), el('div', { class: 'chips' }, wrong)]) : null,
-    pr && el('section', { class: 'emu__sec' }, [
+    title && el('section', { class: 'emu__now' }, [
+      el('p', { class: 'emu__task', text: title }),
+      primary || el('span', { class: 'muted', text: '—' }),
+      alts.length ? el('div', { class: 'chips' }, alts) : null,
+    ]),
+    wrong.length ? el('section', { class: 'emu__sec emu__sec--wrong' }, [el('h4', { text: t('emu.mistakes') }), el('p', { class: 'emu__hint', text: t('emu.mistakesHint') }), el('div', { class: 'chips' }, wrong)]) : null,
+    pr && el('section', { class: 'emu__sec emu__tray' }, [
       el('h4', { text: t('emu.printer') }),
       last ? labelPaper(last) : el('div', { class: 'paper paper--empty', text: t('emu.noLabels') }),
       el('p', { class: 'emu__meta', text: last
-        ? `${last.out ? t('emu.labelOut') : t('emu.labelLost')} · ${fmtTime(last.at)} · ${t('emu.jobs', { n: pr.jobs.length })}`
+        ? `${last.out ? t('emu.labelOut') : t('emu.labelLost')}, ${fmtTime(last.at)}. ${t('emu.jobs', { n: pr.jobs.length })}`
         : t('emu.printerSize', { w: pc.widthMm, h: pc.heightMm, dpi: pc.dpi }) }),
       ui.labels.length > 1 ? el('div', { class: 'thumbs' }, ui.labels.slice(1, 5).map((l) => labelPaper(l))) : null,
     ]),
@@ -2199,7 +2271,7 @@ function renderEmulator() {
       el('h4', { text: t('emu.stickers') }),
       el('div', { class: 'chips' }, stickers.length ? stickers.map((o) => btn(`${o.marketplace === 'wb' ? 'WB' : 'Ozon'} ${o.externalId}`, o.sticker.code)) : el('span', { class: 'muted', text: t('emu.noStickers') })),
       el('h4', { text: t('emu.service') }),
-      el('div', { class: 'chips' }, [...['REPRINT', 'SUSPEND', 'END_SHIFT', 'LOGOUT'].map((n) => cmd(n)), ...cfg.users.map(card)]),
+      el('div', { class: 'chips' }, [...['REPRINT', 'SUSPEND', 'END_SHIFT', 'LOGOUT', 'NEXT_WORKFLOW'].map((n) => cmd(n)), ...cfg.users.map(card)]),
       el('h4', { text: t('emu.hardware') }),
       el('div', { class: 'chips' }, [
         em && el('button', { class: 'chip', type: 'button', onclick: () => { em.plug(!em.connected); }, text: em.connected ? t('emu.unplugScanner') : t('emu.plugScanner') }),
@@ -2261,7 +2333,7 @@ async function setupOffline() {
     const urls = new Set([new URL('./', location.href).href]);
     for (const entry of performance.getEntriesByType('resource')) {
       const url = new URL(entry.name);
-      if (url.origin === location.origin && /\.(js|css|png|svg|webmanifest)$/.test(url.pathname)) urls.add(url.href);
+      if (url.origin === location.origin && /\.(js|css|png|svg|woff2|webmanifest)$/.test(url.pathname)) urls.add(url.href);
     }
     await Promise.all([...urls].map((url) => cache.add(new Request(url, { cache: 'reload' })).catch(() => {})));
     for (const request of await cache.keys()) if (/[?&]v=/.test(request.url) && !urls.has(request.url)) await cache.delete(request);
