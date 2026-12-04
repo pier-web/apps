@@ -741,6 +741,7 @@ const en = {
   'guide.leave': 'Leave the demo and set up your station',
   'guide.reset': "Start the demo over",
   'emu.mistakesHint': "The station must refuse each of these.",
+  'emu.latency': "Last scan: {ms} ms to the signal (step written to the journal)",
   'tabgroup.gismt': "Chestny ZNAK",
 };
 
@@ -1482,6 +1483,7 @@ const ru = {
   'guide.leave': 'Выйти из демо и настроить своё место',
   'guide.reset': "Начать демо заново",
   'emu.mistakesHint': "Каждый из этих сканов место должно отклонить.",
+  'emu.latency': "Последний скан: {ms} мс до сигнала (шаг записан в журнал)",
   'tabgroup.gismt': "Честный знак",
 };
 

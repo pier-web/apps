@@ -77,9 +77,10 @@ export function pierStore(epwa, root = 'packplace') {
         if (await epwa.fs.exists(d, name)) await epwa.fs.remove(d, name, { trash: false });
         return;
       }
-      const temp = `${name}.tmp`;
-      await epwa.fs.write(d, temp, enc(value));
-      await epwa.fs.move(d, temp, name, { overwrite: true });
+      // fs.write без append атомарен у всех хостов Pier (временный файл и
+      // переименование внутри одного вызова). Свои temp+move давали второй проход
+      // через мост на каждую запись координатора — шаг упаковщика ждал его до звука.
+      await epwa.fs.write(d, name, enc(value));
     },
     async append(stream, record) {
       const d = await dir();

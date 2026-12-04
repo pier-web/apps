@@ -640,7 +640,10 @@ function speakPrompt() {
   speechSynthesis.speak(u);
 }
 
+/** Время от скана до сигнала (звука): после фиксации шага в журнале. Видно в эмуляторе. */
+let scanStartedAt = null;
 function onSignal({ signal, reason, params: p }) {
+  if (scanStartedAt != null) { ui.latency = Math.round(performance.now() - scanStartedAt); scanStartedAt = null; }
   if (signal === 'accepted') { sound.play('accepted'); ui.flash = null; ui.reason = null; }
   if (signal === 'done') { sound.play('done'); ui.flash = 'done'; ui.reason = null; setTimeout(() => { if (ui.flash === 'done') { ui.flash = null; render(); } }, 900); }
   // Проверка КИЗ недоступна из-за истёкшего входа подписанта — сказать именно это.
@@ -811,6 +814,7 @@ const can = (perm) => {
 // ---------- Сканы ----------
 async function onScan(payload, adapter) {
   touchIdle();
+  scanStartedAt = performance.now();
   const taken = await intake(payload, { org: cfg.org, orgKey, marking, isStickerCode: (c) => coordinator.isStickerCode(c) });
   remember(taken, payload);
   // Калибровка: скан тестовой этикетки подтверждает сканер, принтер и смещение одним движением (ТЗ 5.3).
@@ -2561,6 +2565,7 @@ function renderEmulator() {
       el('p', { class: 'emu__task', text: title }),
       primary || el('span', { class: 'muted', text: '—' }),
       alts.length ? el('div', { class: 'chips' }, alts) : null,
+      ui.latency != null && el('p', { class: 'emu__hint', text: t('emu.latency', { ms: ui.latency }) }),
     ]),
     wrong.length ? el('section', { class: 'emu__sec emu__sec--wrong' }, [el('h4', { text: t('emu.mistakes') }), el('p', { class: 'emu__hint', text: t('emu.mistakesHint') }), el('div', { class: 'chips' }, wrong)]) : null,
     pr && el('section', { class: 'emu__sec emu__tray' }, [
