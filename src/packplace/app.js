@@ -1166,6 +1166,7 @@ async function printCalibration() {
 
 // ---------- Отрисовка ----------
 /** Прокручиваемые области экранов; ключ — их класс (он у каждой области свой). */
+const UNKNOWN_BARCODE = '4607000009994';
 const SCROLLERS = ['.panel', '.tabs', '.op__main', '.login__main', '.setup', '.center'];
 
 function render() {
@@ -2464,6 +2465,7 @@ function renderEmulator() {
   const cmd = (name, cls = 'chip--cmd') => tokenChip(t(`command.${name}`), () => commandToken(cfg.org, orgKey, name), cls);
 
   // Что сканировать сейчас — по текущему шагу процесса.
+// UNKNOWN_BARCODE — верный EAN-13 товара, которого нет ни в одном заказе.
   let title = null;
   let now = [];
   let wrong = [];
@@ -2475,6 +2477,10 @@ function renderEmulator() {
     now = openProducts.map((p) => btn(productLabel(p), p.barcode, 'chip--go'));
     const firstKiz = kiz.find((k) => k.status === 'ok');
     if (firstKiz) wrong.push(btn(t('emu.wrong.kizFirst'), firstKiz.code, 'chip--bad'));
+    // Товар, на который заказов уже нет (все его заказы собраны), и товар не из каталога.
+    const idle = Object.values(coordinator.state.products || {}).find((p) => !openProducts.some((o) => o.barcode === p.barcode));
+    if (idle) wrong.push(btn(t('emu.wrong.noOpenOrder', { name: productLabel(idle) }), idle.barcode, 'chip--bad'));
+    wrong.push(btn(t('emu.wrong.unknownProduct'), UNKNOWN_BARCODE, 'chip--bad'));
   } else if (['await_item'].includes(stateName) && order) {
     title = t('emu.now.item');
     now = order.items.filter((it) => it.done < it.qty).map((it) => btn(productLabel(it.product), it.barcode, 'chip--go'));
