@@ -44,6 +44,39 @@ function emptyState() {
   };
 }
 
+
+const totalUnitsOf = (order) => order.items.reduce((n, it) => n + it.qty, 0);
+function remainingUnits(order) {
+  const left = {};
+  for (const it of order.items) left[it.barcode] = (left[it.barcode] || 0) + it.qty;
+  for (const u of order.units) left[u.barcode] -= 1;
+  return left;
+}
+
+/** Заказ в виде для рабочего места (OrderView из API.md). Чистая функция: её же строит клиент облачного координатора из снимка. */
+export function orderViewOf(s, order) {
+  const left = remainingUnits(order);
+  return {
+    id: order.id,
+    marketplace: order.marketplace,
+    externalId: order.externalId,
+    shipBy: order.shipBy,
+    status: order.status,
+    stickerCode: order.sticker?.code ?? null,
+    labelVersion: order.sticker?.version ?? 0,
+    stickerPrinted: !!order.stickerPrinted,
+    items: order.items.map((it) => ({
+      barcode: it.barcode,
+      qty: it.qty,
+      done: it.qty - Math.max(0, left[it.barcode] ?? 0),
+      product: (s.products[it.barcode] || null),
+    })),
+    units: order.units.map((u) => ({ barcode: u.barcode, kizId: u.kizId || null, kiz: u.kizId ? s.marking[u.kizId]?.cis : null, check: u.kizId ? s.marking[u.kizId]?.check || null : null })),
+    multi: totalUnitsOf(order) > 1,
+  };
+}
+
+
 /**
  * @param {object} o
  * @param {object} o.store          store.js — документ 'coordinator' и стикеры 'sticker-<id>'
@@ -93,27 +126,7 @@ export async function openCoordinator(o) {
   const isComplete = (s, order) => order.units.length === totalUnits(order) && order.units.every((u) => !productOf(s, u.barcode)?.marked || u.kizId);
   const needsKizNow = (s, order) => order.units.some((u) => productOf(s, u.barcode)?.marked && !u.kizId);
 
-  function orderView(s, order) {
-    const left = remainingOf(order);
-    return {
-      id: order.id,
-      marketplace: order.marketplace,
-      externalId: order.externalId,
-      shipBy: order.shipBy,
-      status: order.status,
-      stickerCode: order.sticker?.code ?? null,
-      labelVersion: order.sticker?.version ?? 0,
-      stickerPrinted: !!order.stickerPrinted,
-      items: order.items.map((it) => ({
-        barcode: it.barcode,
-        qty: it.qty,
-        done: it.qty - Math.max(0, left[it.barcode] ?? 0),
-        product: productOf(s, it.barcode),
-      })),
-      units: order.units.map((u) => ({ barcode: u.barcode, kizId: u.kizId || null, kiz: u.kizId ? s.marking[u.kizId]?.cis : null, check: u.kizId ? s.marking[u.kizId]?.check || null : null })),
-      multi: totalUnits(order) > 1,
-    };
-  }
+  const orderView = (s, order) => orderViewOf(s, order);
 
   function leaseResult(s, order, lease) {
     return {
@@ -159,9 +172,10 @@ export async function openCoordinator(o) {
    * этот скан завершает целиком → склад рабочего места → старший по времени
    * создания. Оператор заказ из списка не выбирает.
    */
-  function pickOrder(s, { barcode, accepts = 'any', warehouse = null }) {
-    const candidates = Object.values(s.orders).filter((ord) => ord.items.some((it) => it.barcode === barcode));
-    if (!candidates.length) return { error: productOf(s, barcode) ? 'order.notFound' : 'product.unknown' };
+  function pickOrder(s, { barcode = null, accepts = 'any', warehouse = null }) {
+    // Без штрихкода — режим «от задания»: кандидаты — все заказы.
+    const candidates = Object.values(s.orders).filter((ord) => barcode == null || ord.items.some((it) => it.barcode === barcode));
+    if (!candidates.length) return { error: barcode == null || productOf(s, barcode) ? 'order.notFound' : 'product.unknown' };
     const free = candidates.filter((ord) => ord.status === 'new' && !ord.lease);
     const allowed = free.filter((ord) => accepts !== 'single' || totalUnits(ord) === 1);
     if (!allowed.length) {
@@ -192,6 +206,70 @@ export async function openCoordinator(o) {
       order.status = 'leased';
       order.units = [{ barcode, kizId: null }];
       order.ops = [];
+      return leaseResult(s, order, lease);
+    });
+  }
+
+  /**
+   * Режим «от задания» (ТЗ 6.3): система сама выбирает заказ по тем же правилам
+   * и говорит, что нести; первый экземпляр ещё не набран (units пуст).
+   */
+  async function leaseNext({ workstation, instanceId, accepts = 'any', warehouse = null }) {
+    return mutate((s) => {
+      expireIn(s);
+      if (s.workstations[workstation]?.revoked) throw new CoordError('workstation.revoked');
+      const existing = Object.values(s.leases).find((l) => l.instanceId === instanceId && l.workstation === workstation);
+      if (existing && s.orders[existing.orderId]) return leaseResult(s, s.orders[existing.orderId], existing);
+      const { order, error, params } = pickOrder(s, { accepts, warehouse });
+      if (error) throw new CoordError(error, params);
+      const lease = { id: ulid(now()), orderId: order.id, workstation, instanceId, createdAt: now(), expiresAt: now() + LEASE_TTL_MS };
+      s.leases[lease.id] = lease;
+      order.lease = lease.id;
+      order.status = 'leased';
+      order.units = [];
+      order.ops = [];
+      return leaseResult(s, order, lease);
+    });
+  }
+
+  /**
+   * Пакет аренд для работы без связи (ТЗ 6.2): N заказов с ближайшим сроком
+   * отгрузки вместе со стикерами. Живут дольше обычных (ttlMs, по умолчанию
+   * 2 ч): без связи их не продлить, а сборка должна пережить 30 минут офлайна.
+   */
+  async function leaseBatch({ workstation, count = 30, accepts = 'any', warehouse = null, ttlMs = 2 * 3600 * 1000 }) {
+    const ttl = Math.min(Math.max(ttlMs, LEASE_TTL_MS), 4 * 3600 * 1000);
+    const leases = await mutate((s) => {
+      expireIn(s);
+      if (s.workstations[workstation]?.revoked) throw new CoordError('workstation.revoked');
+      const out = [];
+      for (let n = 0; n < count; n++) {
+        const { order } = pickOrder(s, { accepts, warehouse });
+        if (!order) break;
+        const lease = { id: ulid(now()), orderId: order.id, workstation, instanceId: `batch:${workstation}:${n}:${now()}`, createdAt: now(), expiresAt: now() + ttl, batch: true };
+        s.leases[lease.id] = lease;
+        order.lease = lease.id;
+        order.status = 'leased';
+        order.units = [];
+        order.ops = [];
+        out.push(leaseResult(s, order, lease));
+      }
+      return out;
+    });
+    const stickers = [];
+    for (const l of leases) { const st = await sticker(l.orderId); if (st) stickers.push({ ...st, orderId: l.orderId }); }
+    return { leases, stickers };
+  }
+
+  /** Аренда из пакета переходит к экземпляру процесса, который начал сборку. */
+  async function adoptLease({ leaseId, instanceId, barcode }) {
+    return mutate((s) => {
+      const lease = s.leases[leaseId];
+      if (!lease || lease.expiresAt <= now()) throw new CoordError('lease.expired');
+      const order = s.orders[lease.orderId];
+      if (order.status === 'cancelled') throw new CoordError('order.cancelled');
+      lease.instanceId = instanceId;
+      if (barcode && !order.units.length) order.units = [{ barcode, kizId: null }];
       return leaseResult(s, order, lease);
     });
   }
@@ -582,7 +660,7 @@ export async function openCoordinator(o) {
 
   return {
     // сборка
-    matchAndLease, addItem, attachKiz, markStickerPrinted, renew, complete, release, expireLeases,
+    matchAndLease, leaseNext, leaseBatch, adoptLease, addItem, attachKiz, markStickerPrinted, renew, complete, release, expireLeases,
     resolveReview, quarantineResolve, cancelOrder, sticker,
     // поставки
     createSupply, scanForSupply, closeSupply,

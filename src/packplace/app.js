@@ -12,6 +12,7 @@ import { validateDefinition } from './validate.js';
 import { openJournal, verifyChain } from './journal.js';
 import { memoryStore, pierStore, idbStore } from './store.js';
 import { openCoordinator } from './coordinator.js';
+import { openRemoteCoordinator, httpTransport } from './remote.js';
 import { registry, labelPreparer } from './marketplace.js';
 import { WORKFLOWS } from './workflows.js';
 import { makeEvent } from './events.js';
@@ -205,11 +206,24 @@ async function boot() {
   if (cfg.demo && gismt.status().state === 'none') {
     await gismt.signIn({ signer: signer(), certId: 'demo-cpro', ...demoGismtAuth(), user: 'U5' });
   }
-  coordinator = await openCoordinator({ store, integrations: buildIntegrations(), kizChecker: await buildKizChecker() });
-  await coordinator.update((s) => {
-    s.org = { ...s.org, id: cfg.org.id, name: cfg.org.name, inn: cfg.org.inn, settings: { ...s.org.settings, ...cfg.org.settings } };
-  });
-  if (!coordinator.state.workstations[cfg.workstation.id]) await coordinator.registerWorkstation({ code: null, name: cfg.workstation.name, id: cfg.workstation.id });
+  if (isRemote()) {
+    // Облачный координатор (ТЗ 2.4): аренды, токены площадок и ГИС МТ — на сервере.
+    wsToken = await secrets.get('ws-token');
+    coordinator = await openRemoteCoordinator({
+      request: httpTransport(serverFetch, cfg.coordinator.url, () => wsToken),
+      store,
+      accepts: () => cfg.workstation.accepts,
+      warehouse: () => cfg.workstation.warehouse,
+    });
+    coordinator.start();
+    refreshUsers();
+  } else {
+    coordinator = await openCoordinator({ store, integrations: buildIntegrations(), kizChecker: await buildKizChecker() });
+    await coordinator.update((s) => {
+      s.org = { ...s.org, id: cfg.org.id, name: cfg.org.name, inn: cfg.org.inn, settings: { ...s.org.settings, ...cfg.org.settings } };
+    });
+    if (!coordinator.state.workstations[cfg.workstation.id]) await coordinator.registerWorkstation({ code: null, name: cfg.workstation.name, id: cfg.workstation.id });
+  }
   marking = await openMarking(store);
   coordinator.subscribe(onCoordinatorEvent);
 
@@ -235,6 +249,36 @@ async function boot() {
     }
   }
   render();
+}
+
+const isRemote = () => cfg?.coordinator?.kind === 'remote';
+let wsToken = null;
+/** Запросы к серверу: в Pier — через хост (CSP страницы не мешает), в браузере — fetch. */
+function serverFetch(url, init) {
+  if (epwa?.net) return epwa.net.fetch(url, { ...init, as: 'text' });
+  return fetch(url, init);
+}
+
+/** Люди организации с сервера; кешируются в конфигурации, чтобы вход работал без связи. */
+async function refreshUsers() {
+  try {
+    const users = await httpTransport(serverFetch, cfg.coordinator.url, () => wsToken)('GET', '/v1/users');
+    if (Array.isArray(users) && users.length) { cfg.users = users; await saveConfig(); render(); }
+  } catch { /* без связи — прежний список */ }
+}
+
+/** Регистрация места по одноразовому коду администратора (ТЗ 5.3). */
+async function registerRemote(url, code, name) {
+  const r = await httpTransport(serverFetch, url, () => null)('POST', '/v1/register', { code, name });
+  const c = defaultConfig();
+  c.coordinator = { kind: 'remote', url: url.replace(/\/$/, '') };
+  c.org = { ...c.org, ...r.org, settings: { ...c.org.settings, ...(r.org?.settings || {}) } };
+  c.workstation.id = r.workstationId;
+  c.workstation.name = name;
+  await secrets.set('ws-token', r.token);
+  await secrets.set('org-key', r.orgKey);
+  cfg = c;
+  await saveConfig();
 }
 
 function buildIntegrations() {
@@ -280,6 +324,14 @@ let signerImpl = null;
 function signer() { return (signerImpl ??= cfg.demo || !epwa?.sign ? demoSigner() : pierSigner(epwa)); }
 function gismtSteps() {
   if (cfg.demo) return demoGismtAuth();
+  if (isRemote()) {
+    // Токен ГИС МТ остаётся на сервере и на места сборщиков не попадает (ТЗ 6.5).
+    const call = httpTransport(serverFetch, cfg.coordinator.url, () => wsToken);
+    return {
+      authKey: () => call('GET', '/v1/gismt/auth-key'),
+      exchange: async (uuid, signature) => ({ token: 'server', ...(await call('POST', '/v1/gismt/sign-in', { uuid, signature })) }),
+    };
+  }
   return gismtAuth({ http: pierHttp(epwa), base: GISMT[cfg.integrations.gismt.env] || GISMT.production });
 }
 
@@ -354,7 +406,7 @@ function onCommit(record, instance) {
     // Следующий заказ — новый экземпляр; «готово» ещё мигает на экране.
     setTimeout(() => { if (engine.instance?.status === 'done') newInstance().then(render); }, 50);
   }
-  if (record.seq % 10 === 0) coordinator.acceptHead({ workstation: cfg.workstation.id, shift: shift.id, hash: record.hash, count: record.seq }).catch(() => {});
+  if (record.seq % 10 === 0) coordinator.acceptHead({ workstation: cfg.workstation.id, shift: shift.id, hash: record.hash, count: record.seq, records: journal.records() }).catch(() => {});
   render();
 }
 
@@ -770,6 +822,10 @@ function render() {
 /** Честный знак: none — проверка не настроена; unknown — ещё не спрашивали; ready/degraded. */
 function kizState() {
   if (!cfg.demo && !cfg.integrations.gismt.enabled) return 'none';
+  if (isRemote()) {
+    const k = coordinator?.status.gismt?.state || coordinator?.status.kiz;
+    return k === 'online' ? 'ready' : k === 'expiring' ? 'expiring' : k === 'degraded' || k === 'expired' || k === 'none' ? 'degraded' : 'idle';
+  }
   // Сначала — сеанс подписанта: без токена проверять нечем, сколько бы сеть ни работала.
   const g = gismt?.status().state;
   if (g === 'none' || g === 'expired') return 'degraded';
@@ -779,16 +835,18 @@ function kizState() {
 }
 
 function topBar(extra = []) {
-  const configured = cfg.demo || cfg.integrations.wb.enabled || cfg.integrations.ozon.enabled;
+  const configured = cfg.demo || isRemote() || cfg.integrations.wb.enabled || cfg.integrations.ozon.enabled;
   const integ = Object.values(coordinator?.status.integrations || {});
-  const netState = !navigator.onLine && !cfg.demo ? 'offline' : !configured ? 'none' : integ.includes('degraded') ? 'degraded' : integ.length ? 'ready' : 'unknown';
+  let netState = !navigator.onLine && !cfg.demo ? 'offline' : !configured ? 'none' : integ.includes('degraded') ? 'degraded' : integ.length ? 'ready' : 'unknown';
+  // Облачный координатор: связь с сервером важнее площадок — без неё только пакет аренд (ТЗ 8.2).
+  if (isRemote()) netState = coordinator?.status.mode === 'offline' ? 'offline' : integ.includes('degraded') ? 'degraded' : 'ready';
   const dot = (name, state, label) => el('span', { class: `dev dev--${state}`, title: label }, [icon(name, 18), el('span', { class: 'dev__label', text: label })]);
   return el('header', { class: 'bar' }, [
     el('div', { class: 'bar__brand' }, [el('span', { class: 'bar__logo', 'aria-hidden': 'true' }, icon('box', 18)), el('b', { text: t('app.title') }), el('span', { class: 'bar__ws', text: cfg.workstation.name || cfg.workstation.id })]),
     el('div', { class: 'bar__devices' }, [
       dot('scanner', deviceState.scanner, t(`device.scanner.${deviceState.scanner}`)),
       dot('printer', deviceState.printer === 'unknown' ? 'ready' : deviceState.printer, t(`device.printer.${deviceState.printer}`)),
-      dot('wifi', netState, t(`device.net.${netState}`)),
+      dot('wifi', netState, isRemote() ? t(`device.server.${netState}`, { n: coordinator?.status.pending || 0 }) : t(`device.net.${netState}`)),
       dot('kiz', kizState(), t(`device.kiz.${kizState()}`)),
     ]),
     el('div', { class: 'bar__extra' }, extra),
@@ -823,7 +881,22 @@ function renderSetup() {
     ]),
     !epwa && el('p', { class: 'hint' }, [t('setup.browserNote'), ' ', el('button', { class: 'link', type: 'button', onclick: openInPier, text: t('setup.openInPier') })]),
   ]);
-  return el('main', { class: 'center' }, form);
+  const join = el('form', { class: 'setup card', onsubmit: async (e) => {
+    e.preventDefault();
+    const data = new FormData(e.target);
+    try {
+      await registerRemote(String(data.get('url')).trim(), String(data.get('code')).trim(), String(data.get('ws')).trim() || 'WS');
+      await boot();
+    } catch (error) { toast(reasonText(error.code || 'net.unreachable')); }
+  } }, [
+    el('h2', { text: t('setup.joinTitle') }),
+    el('p', { class: 'muted', text: t('setup.joinLead') }),
+    field(t('setup.serverUrl'), el('input', { name: 'url', type: 'url', required: true, placeholder: 'https://packplace.example.ru' })),
+    field(t('setup.regCode'), el('input', { name: 'code', required: true, inputmode: 'numeric', pattern: '\\d{6}', autocomplete: 'one-time-code' })),
+    field(t('setup.ws'), el('input', { name: 'ws', placeholder: t('setup.wsPlaceholder') })),
+    el('div', { class: 'hstack' }, [el('button', { class: 'btn btn--primary', type: 'submit', text: t('setup.join') })]),
+  ]);
+  return el('main', { class: 'center' }, el('div', { class: 'setup-pair' }, [form, join]));
 }
 
 function field(label, input, hint) {
@@ -899,8 +972,9 @@ function renderOperator() {
   const checking = inst?.state === 'check_kiz';
   const items = order ? el('ul', { class: 'items' }, order.items.map((it) => {
     const p = it.product || {};
-    const full = it.done >= it.qty;
     const units = order.units.filter((u) => u.barcode === it.barcode);
+    // Позиция готова, когда набрана и у каждого маркируемого экземпляра есть код.
+    const full = it.done >= it.qty && (!p.marked || units.every((u) => u.kiz));
     // Коды маркировки экземпляров — то, что видно от Честного знака на месте сборки.
     const kizLines = p.marked ? units.map((u) => el('li', { class: `kiz kiz--${u.kiz ? (u.check === 'deferred' ? 'deferred' : 'ok') : checking ? 'checking' : 'wait'}` }, [
       icon(u.kiz ? 'done' : 'kiz', 16),
@@ -1016,6 +1090,14 @@ function renderOrders() {
       `${o.marketplace.toUpperCase()} ${o.externalId}`, reasonText(o.review?.reason || 'lease.expired'),
       el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { await coordinator.resolveReview({ orderId: o.id, action: o.status === 'review' ? 'return' : 'ack' }).catch((e) => toast(reasonText(e.code))); render(); }, text: o.status === 'review' ? t('orders.returnToPool') : t('orders.ack') }),
     ]), '') : null,
+    ...(coordinator.state.conflicts?.length ? [
+      el('h3', { text: t('orders.conflicts') }),
+      el('p', { class: 'hint', text: t('orders.conflictsNote') }),
+      table([t('orders.col.order'), t('orders.col.reason'), ''], coordinator.state.conflicts.map((c, i) => [
+        c.orderId, reasonText(c.code),
+        el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { await coordinator.resolveConflict(i); render(); }, text: t('orders.ack') }),
+      ]), ''),
+    ] : []),
     el('h3', { text: t('orders.all') }),
     table([t('orders.col.order'), t('orders.col.items'), t('orders.col.shipBy'), t('orders.col.status'), t('orders.col.lease')], orders.map((o) => [
       el('span', {}, [el('span', { class: `mp mp--${o.marketplace}`, text: o.marketplace === 'wb' ? 'WB' : 'Ozon' }), ' ', o.externalId]),
@@ -1394,6 +1476,12 @@ async function coordinatorReload() {
   render();
 }
 
+async function loadWorkstations() {
+  try { ui.workstations = await httpTransport(serverFetch, cfg.coordinator.url, () => wsToken)('GET', '/v1/workstations'); }
+  catch (e) { toast(reasonText(e.code || 'net.unreachable')); }
+  render();
+}
+
 // ----- Подпись (подписант, ТЗ 4.4, 6.5) -----
 function renderSignature() {
   const st = gismt.status();
@@ -1486,7 +1574,7 @@ function renderSettings() {
       field(t('settings.wsName'), el('input', { value: ws.name, onchange: async (e) => { ws.name = e.target.value.trim(); await saveConfig(); render(); } })),
       field(t('settings.accepts'), el('select', { onchange: async (e) => { ws.accepts = e.target.value; await saveConfig(); } }, ['any', 'single'].map((v) => el('option', { value: v, selected: ws.accepts === v, text: t(`settings.accepts.${v}`) })))),
       field(t('settings.warehouse'), el('input', { value: ws.warehouse || '', onchange: async (e) => { ws.warehouse = e.target.value.trim() || null; await saveConfig(); } })),
-      el('p', { class: 'muted', text: t('settings.coordinatorLocal') }),
+      el('p', { class: 'muted', text: isRemote() ? t('settings.coordinatorRemote', { url: cfg.coordinator.url }) : t('settings.coordinatorLocal') }),
     ]),
     el('section', { class: 'box' }, [
       el('h3', { text: t('settings.org') }),
@@ -1496,6 +1584,26 @@ function renderSettings() {
       field(t('settings.idle'), el('input', { type: 'number', min: 1, max: 120, value: org.settings.idleMinutes, onchange: async (e) => { org.settings.idleMinutes = Number(e.target.value) || 10; await saveConfig(); } })),
       field(t('settings.scanWindow'), el('input', { type: 'number', min: 50, max: 2000, step: 50, value: org.settings.scanWindowMs, onchange: async (e) => { org.settings.scanWindowMs = Number(e.target.value) || 300; await saveConfig(); } })),
       el('p', { class: 'muted', text: t('settings.orgId', { id: org.id }) }),
+    ]),
+    isRemote() && el('section', { class: 'box' }, [
+      el('h3', { text: t('settings.workstations') }),
+      ui.regCode && el('div', { class: 'regcode' }, [
+        el('span', { class: 'regcode__code', text: ui.regCode.code.replace(/(\d{3})(\d{3})/, '$1 $2') }),
+        el('span', { class: 'muted', text: t('settings.regCodeUntil', { time: fmtTime(ui.regCode.expiresAt), url: cfg.coordinator.url }) }),
+      ]),
+      el('div', { class: 'hstack' }, [
+        el('button', { class: 'btn btn--primary', type: 'button', onclick: async () => {
+          try { ui.regCode = await coordinator.registrationCode(); } catch (e) { toast(reasonText(e.code)); }
+          render();
+        }, text: t('settings.regCode') }),
+        el('button', { class: 'btn', type: 'button', onclick: loadWorkstations, text: t('settings.wsList') }),
+      ]),
+      el('p', { class: 'hint', text: t('settings.regCodeNote') }),
+      ui.workstations && table([t('settings.wsName'), t('settings.wsLastSeen'), ''], ui.workstations.map((w) => [
+        w.name || w.id, w.lastSeen ? fmtDateTime(w.lastSeen) : '—',
+        w.revoked ? el('span', { class: 'status status--wrong', text: t('settings.revoked') })
+          : el('button', { class: 'btn btn--small', type: 'button', disabled: w.id === cfg.workstation.id, onclick: async () => { await coordinator.revokeWorkstation(w.id); await loadWorkstations(); }, text: t('settings.revoke') }),
+      ]), ''),
     ]),
     el('section', { class: 'box' }, [
       el('h3', { text: t('settings.danger') }),

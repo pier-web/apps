@@ -586,3 +586,98 @@ test('no Chestny ZNAK token: KIZ check goes Degraded, not «bad code»', async (
   assert.equal(rig.state, 'kiz_unavailable');
   assert.equal(rig.journal.records().at(-1).params?.cause ?? rig.journal.records().find((r) => r.reason === 'kiz.checkUnavailable')?.params?.cause, 'gismt.noToken');
 });
+
+// ---------- Облачный координатор: клиент, без связи, очередь ----------
+
+async function remoteRig({ workstation = 'WS1', server, base, batchSize = 3, clock }) {
+  const { openRemoteCoordinator } = await import('../src/packplace/remote.js');
+  const store = memoryStore();
+  const client = await openRemoteCoordinator({ request: server.transport(server.token(workstation)), store, clock, batchSize });
+  await base.coordinator.registerWorkstation({ code: null, name: workstation, id: workstation });
+  return { client, rig: await makeRig({ workstation, shared: base, client, store, clock }) };
+}
+
+test('remote: packing through the cloud coordinator; two stations get different orders', async () => {
+  const { fakeServer } = await import('./packplace-fakeserver.mjs');
+  const base = await makeRig();
+  const server = fakeServer(base.coordinator);
+  const a = await remoteRig({ workstation: 'R1', server, base, batchSize: 0, clock: base.clock });
+  const b = await remoteRig({ workstation: 'R2', server, base, batchSize: 0, clock: base.clock });
+  await a.client.pollOnce(); await b.client.pollOnce();
+  await Promise.all([a.rig.start(), b.rig.start()]);
+  await Promise.all([a.rig.scan(P(4).barcode), b.rig.scan(P(4).barcode)]);
+  assert.ok(a.rig.ctx.orderId && b.rig.ctx.orderId);
+  assert.notEqual(a.rig.ctx.orderId, b.rig.ctx.orderId);
+  await a.rig.scan(a.rig.stickerOf(a.rig.ctx.orderId));
+  assert.equal(a.rig.engine.instance.status, 'done');
+  assert.equal(base.coordinator.state.orders[a.rig.engine.instance.ctx.orderId].status, 'assembled');
+});
+
+test('remote: 30 minutes offline — packing from the lease batch, then sync without duplicates', async () => {
+  const { fakeServer } = await import('./packplace-fakeserver.mjs');
+  const base = await makeRig();
+  await base.coordinator.update((s) => { s.org.settings.deferKizCheck = true; });
+  const server = fakeServer(base.coordinator);
+  const { client, rig } = await remoteRig({ workstation: 'R1', server, base, batchSize: 3, clock: base.clock });
+  await client.pollOnce();
+  assert.equal(client.batch.leases.length, 3);
+  const leased = client.batch.leases.map((l) => l.orderId);
+  server.down = true;
+  await rig.start();
+  await rig.scan(P(1).barcode);                    // футболка — заказ из пакета
+  assert.ok(leased.includes(rig.ctx.orderId), 'offline: only orders from the batch');
+  assert.equal(client.status.mode, 'offline');
+  await rig.scan(kizFor(1));                       // проверка отложена: организация разрешила
+  assert.equal(rig.state, 'verify_label');
+  await rig.scan(rig.stickerOf(rig.ctx.orderId));
+  assert.equal(rig.engine.instance.status, 'done');
+  const orderId = rig.engine.instance.ctx.orderId;
+  assert.equal(base.coordinator.state.orders[orderId].status, 'leased', 'server does not know yet');
+  // Товара нет в пакете — без связи новый заказ не берётся.
+  await rig.start();
+  await rig.scan(P(5).barcode);
+  assert.equal(rig.state, 'no_order');
+  base.clock.advance(30 * 60 * 1000);
+  server.down = false;
+  await client.pollOnce();
+  await client.flush();
+  assert.equal(client.status.pending, 0);
+  assert.equal(base.coordinator.state.orders[orderId].status, 'assembled');
+  const units = base.coordinator.state.orders[orderId].units;
+  assert.equal(units.length, 1, 'no duplicate units after replay');
+  assert.equal(client.state.conflicts.length, 0);
+});
+
+test('remote: order cancelled while the station was offline — conflict for the supervisor', async () => {
+  const { fakeServer } = await import('./packplace-fakeserver.mjs');
+  const base = await makeRig();
+  const server = fakeServer(base.coordinator);
+  const { client, rig } = await remoteRig({ workstation: 'R1', server, base, batchSize: 4, clock: base.clock });
+  await client.pollOnce();
+  server.down = true;
+  const mug = client.batch.leases.find((l) => l.order.items.some((it) => it.barcode === P(4).barcode));
+  assert.ok(mug, 'batch has the mug order');
+  await rig.start();
+  await rig.scan(P(4).barcode);
+  await rig.scan(rig.stickerOf(rig.ctx.orderId));
+  assert.equal(rig.engine.instance.status, 'done');
+  await base.coordinator.cancelOrder(rig.engine.instance.ctx.orderId);
+  server.down = false;
+  await client.pollOnce();
+  assert.equal(client.state.conflicts.length, 1);
+  assert.equal(client.state.conflicts[0].code, 'order.cancelled');
+});
+
+test('lease next («from the task» mode) and batch leases live longer than ordinary ones', async () => {
+  const rig = await makeRig();
+  const r = await rig.coordinator.leaseNext({ workstation: 'WS1', instanceId: 'I1' });
+  assert.equal(r.orderId, 'wb:4419237301');
+  assert.equal(r.order.units.length, 0);
+  const { leases } = await rig.coordinator.leaseBatch({ workstation: 'WS1', count: 2 });
+  assert.equal(leases.length, 2);
+  assert.ok(leases[0].expiresAt - rig.clock.now() >= 2 * 3600 * 1000 - 1);
+  rig.clock.advance(11 * 60 * 1000);
+  await rig.coordinator.expireLeases();
+  assert.equal(rig.coordinator.state.orders[r.orderId].status, 'new', 'ordinary lease expired');
+  assert.equal(rig.coordinator.state.orders[leases[0].orderId].status, 'leased', 'batch lease still held');
+});

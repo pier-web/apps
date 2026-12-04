@@ -44,7 +44,7 @@ export const ORG = { id: 'ACME01', name: 'Acme' };
  * Стенд. shared — общие координатор/площадки/часы (два места на одном
  * координаторе) или восстановление после аварии (store из crash()).
  */
-export async function makeRig({ store = memoryStore(), clock: givenClock = null, workstation = 'WS1', shared = null, printerMode = 'ok', resume = false, orgKey = null, accepts = 'any' } = {}) {
+export async function makeRig({ store = memoryStore(), clock: givenClock = null, workstation = 'WS1', shared = null, printerMode = 'ok', resume = false, orgKey = null, accepts = 'any', client = null } = {}) {
   const clock = givenClock || shared?.clock || fakeClock();
   const key = orgKey || shared?.orgKey || newOrgKey();
   const wb = shared?.wb || demoMarketplace('wb', { now: clock.now() });
@@ -61,7 +61,8 @@ export async function makeRig({ store = memoryStore(), clock: givenClock = null,
   printer.setMode(printerMode);
   const devices = new Map([['label-printer', printer]]);
   const labels = labelPreparer(async (sticker) => ({ elements: [{ type: 'barcode', x: 10, y: 10, height: 80, module: 2, text: sticker.code }] }));
-  const env = { coordinator, workstation: { id: workstation, accepts }, marking, devices, labels };
+  // client — координатор глазами места (облачный клиент remote.js); без него — сам координатор.
+  const env = { coordinator: client || coordinator, workstation: { id: workstation, accepts }, marking, devices, labels };
   const stream = `journal/${workstation}-S1`;
   const journal = await openJournal(store, stream);
   const signals = [];
@@ -89,7 +90,7 @@ export async function makeRig({ store = memoryStore(), clock: givenClock = null,
     /** Скан строки (или байтов) через приём, как от сканера HID POS. */
     async scan(code, { transport = 'hid-pos', id } = {}) {
       const bytes = new Uint8Array([...code].map((c) => c.charCodeAt(0) & 0xff));
-      const taken = await intake({ code, bytes, transport }, { org: ORG, orgKey: key, marking, isStickerCode: (c) => coordinator.isStickerCode(c) });
+      const taken = await intake({ code, bytes, transport }, { org: ORG, orgKey: key, marking, isStickerCode: (c) => env.coordinator.isStickerCode(c) });
       if (taken.type === 'scan.rejected') { signals.push({ signal: 'wrong', reason: taken.payload.reason }); return taken; }
       const event = makeEvent(taken.type, { source: 'scanner', workstation, payload: taken.payload, now: clock.now(), ...(id ? { id } : {}) });
       engine.dispatch(event);

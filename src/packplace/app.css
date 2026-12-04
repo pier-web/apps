@@ -90,6 +90,8 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 84px; }
 
 /* ---------- Первый запуск ---------- */
 .center { flex: 1; display: grid; place-items: center; padding: 24px; overflow: auto; }
+.setup-pair { inline-size: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 520px)); gap: 20px; justify-content: center; align-items: start; }
+.setup h2 { margin: 0 0 6px; font: 700 20px/1.25 var(--font-display); }
 .card { width: min(520px, 100%); background: var(--panel); border: 1px solid var(--edge); border-radius: 14px; padding: 28px; }
 .setup h1 { margin: 0 0 6px; font: 700 26px/1.2 var(--font-display); }
 .setup .hstack { margin-block-start: 8px; }
@@ -313,3 +315,6 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 84px; }
 .cert__body { display: flex; flex-direction: column; gap: 3px; }
 .cert__meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-block-start: 4px; font-size: 13px; }
 .tag--muted { background: var(--fill); color: var(--fg-2); }
+
+.regcode { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: 12px; background: var(--bg); border: 1px solid var(--edge); margin-block: 10px; }
+.regcode__code { font: 700 40px/1 var(--mono); letter-spacing: 0.08em; }
