@@ -186,9 +186,9 @@ function toast(text) {
 }
 
 // ---------- Состояние рабочего места ----------
-// Демо живёт только в памяти — и в Pier тоже: иначе один заход в демо навсегда
-// подменял бы настоящее место демо-местом.
-const store = DEMO ? memoryStore() : epwa ? pierStore(epwa) : idbStore();
+// Демо — в своём хранилище, отдельном от места склада: переживает перезагрузку,
+// но никогда не подменяет настоящее место (прежде один заход в демо делал это навсегда).
+const store = DEMO ? (epwa ? pierStore(epwa, 'packplace-demo') : idbStore('packplace-demo')) : epwa ? pierStore(epwa) : idbStore();
 let cfg = null;              // конфигурация организации и места (документ 'config')
 let orgKey = null;           // ключ организации для служебных штрихкодов
 let coordinator = null;
@@ -242,22 +242,22 @@ async function saveConfig() { await store.put('config', cfg); }
 // интерфейс честно говорит, что это только для пробы.
 const secrets = {
   async get(key) {
-    if (DEMO) return memorySecrets.get(key) ?? null;
+    // Секреты демо — не в связке ключей системы: там им не место.
+    if (DEMO) return localStorage.getItem(`packplace.demo.secret.${key}`);
     if (epwa?.secrets) { try { return await epwa.secrets.get(key); } catch { return null; } }
     return localStorage.getItem(`packplace.secret.${key}`);
   },
   async set(key, value) {
-    if (DEMO) return memorySecrets.set(key, value);
+    if (DEMO) return localStorage.setItem(`packplace.demo.secret.${key}`, value);
     if (epwa?.secrets) return epwa.secrets.set(key, value);
     localStorage.setItem(`packplace.secret.${key}`, value);
   },
   async delete(key) {
-    if (DEMO) return memorySecrets.delete(key);
+    if (DEMO) return localStorage.removeItem(`packplace.demo.secret.${key}`);
     if (epwa?.secrets) return epwa.secrets.delete(key);
     localStorage.removeItem(`packplace.secret.${key}`);
   },
 };
-const memorySecrets = new Map();
 
 // ---------- Запуск ----------
 async function boot() {
@@ -281,7 +281,9 @@ async function boot() {
   // Демо начинается с действующего сеанса подписанта: проверка кодов работает
   // сразу, а истечение и повторный вход показывает эмулятор.
   if (cfg.demo && gismt.status().state === 'none') {
-    await gismt.signIn({ signer: signer(), certId: 'demo-cpro', ...demoGismtAuth(), user: 'U5' });
+    // Готовый сеанс демо-ЧЗ — примерной подписью: проверка кодов работает сразу,
+    // а настоящий вход ключом пользователя доступен на вкладке «Подпись».
+    await gismt.signIn({ signer: demoSigner(), certId: 'demo-cpro', ...demoGismtAuth(), user: 'U5' });
   }
   if (isRemote()) {
     // Облачный координатор (ТЗ 2.4): аренды, токены площадок и ГИС МТ — на сервере.
@@ -317,6 +319,7 @@ async function boot() {
   startTimers();
   setupPier();
   view = 'login';
+  await restoreSession();
   render();
   try { await coordinator.sync(); } catch { /* интеграции недоступны — Degraded */ }
   if (DEMO && params.get('as')) {
@@ -454,7 +457,9 @@ function buildDocumentSender() {
 let gismt = null;
 let signerImpl = null;
 /** Подпись: в демо — эмулятор сертификата, в Pier — epwa.sign (КриптоПро CSP, jex, система). */
-function signer() { return (signerImpl ??= cfg.demo || !epwa?.sign ? demoSigner() : pierSigner(epwa)); }
+// В Pier — всегда настоящие ключи (и в демо: ненастоящий здесь только Честный знак).
+// Выдуманные сертификаты — лишь во вкладке браузера, где доступа к ключам нет вовсе.
+function signer() { return (signerImpl ??= epwa?.sign ? pierSigner(epwa) : demoSigner()); }
 function gismtSteps() {
   if (cfg.demo) return demoGismtAuth();
   if (isRemote()) {
@@ -678,6 +683,46 @@ function startTimers() {
   timers.push(setInterval(() => coordinator.prune?.().catch(() => {}), 3600 * 1000));
   timers.push(setInterval(() => coordinator.sync().catch(() => {}), cfg.demo ? 20 * 1000 : 60 * 1000));
   timers.push(setInterval(() => { if (supervisor && supervisor.until < Date.now()) { supervisor = null; render(); } }, 5000));
+}
+
+/** Демо с чистого листа: его хранилище и секреты стираются, место склада не трогается. */
+async function resetDemo() {
+  await store.clear();
+  for (const key of Object.keys(localStorage)) if (key.startsWith('packplace.demo.secret.')) localStorage.removeItem(key);
+  location.reload();
+}
+
+/**
+ * После перезагрузки (обновление Pier, сбой, F5) — тот же сотрудник на том же
+ * экране, если он не выходил и простоя не было дольше idleMinutes. Иначе
+ * перезапуск выкидывал бы упаковщика посреди заказа на «Кто работает?».
+ * Решение — по журналу смены: последний вход/выход и время последней записи.
+ */
+const SESSION_NEUTRAL = new Set(['workflow', 'docSigned', 'gismtSignIn', 'supervisor']);
+async function restoreSession() {
+  const records = journal.records();
+  const last = [...records].reverse().find((r) => r.kind === 'session' && !SESSION_NEUTRAL.has(r.action));
+  if (!last || !['login', 'switch', 'restore'].includes(last.action)) return;
+  const user = cfg.users.find((u) => u.id === last.user && !u.disabled);
+  const activity = Date.parse(records[records.length - 1]?.at || last.at);
+  if (!user || !(Date.now() - activity < (cfg.org.settings.idleMinutes || 10) * 60 * 1000)) return;
+  session = { user, at: Date.now() };
+  setLanguage(user.lang || cfg.org.lang);
+  engine?.setMeta({ operator: user.id });
+  await journal.append({ kind: 'session', action: 'restore', user: user.id, role: user.role, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
+  const saved = await store.get('ui-state');
+  view = user.role === 'operator' ? 'operator' : saved?.view === 'operator' ? 'operator' : 'console';
+  if (saved?.tab && !params.has('tab')) consoleTab = saved.tab;
+  touchIdle();
+}
+
+/** Экран и вкладка — в хранилище при смене, чтобы перезагрузка вернула туда же. */
+let savedUi = '';
+function saveUiState() {
+  const next = JSON.stringify({ view, tab: consoleTab });
+  if (next === savedUi || !session || !store) return;
+  savedUi = next;
+  store.put('ui-state', { view, tab: consoleTab }).catch(() => {});
 }
 
 function touchIdle() {
@@ -1127,6 +1172,7 @@ function render() {
   root.classList.toggle('emu-open', !drawer.hidden);
   if (!drawer.hidden) drawer.replaceChildren(renderEmulator());
   fitBar();
+  saveUiState();
 }
 
 /**
@@ -1297,7 +1343,10 @@ function renderLogin() {
           el('li', {}, [el('b', { text: t('guide.2.title') }), el('span', { text: t('guide.2.text') })]),
           el('li', {}, [el('b', { text: t('guide.3.title') }), el('span', { text: t('guide.3.text') })]),
         ]),
-        cfg.demo && el('a', { class: 'btn', href: location.pathname, text: t('guide.leave') }),
+        cfg.demo && el('div', { class: 'hstack' }, [
+          el('a', { class: 'btn', href: location.pathname, text: t('guide.leave') }),
+          el('button', { class: 'btn btn--ghost', type: 'button', onclick: resetDemo, text: t('guide.reset') }),
+        ]),
       ]),
       el('section', { class: 'login__who' }, [
         el('h2', { text: ui.pinUser ? t('login.pinFor', { name: ui.pinUser.name }) : t('login.who') }),
@@ -2060,6 +2109,7 @@ function renderSignature() {
       el('p', { class: 'hint', text: t('signature.how') }),
     ]),
     el('h3', { text: t('signature.certs') }),
+    signer().demo && el('p', { class: 'banner', text: t('keys.browser') }),
     !certs ? el('p', { class: 'empty-state', text: t('signature.loading') })
       : !certs.length ? el('p', { class: 'empty-state', text: t('signature.noCerts') })
         : el('div', { class: 'certs', role: 'radiogroup' }, certs.map((c) => el('label', { class: `cert${c.valid ? '' : ' is-invalid'}${chosen?.id === c.id ? ' is-on' : ''}` }, [
@@ -2069,9 +2119,15 @@ function renderSignature() {
             el('span', { class: 'muted', text: [c.org, c.inn && `${t('setup.inn')} ${c.inn}`].filter(Boolean).join(' · ') }),
             el('span', { class: 'cert__meta' }, [
               el('span', { class: `status status--${c.valid ? 'completed' : 'wrong'}`, text: c.valid ? t('signature.validUntil', { date: fmtDateTime(c.notAfter) }) : t(`signature.cert.${c.invalidReason || 'invalid'}`) }),
+              signer().demo && el('span', { class: 'tag tag--muted', text: t('keys.example') }),
               el('span', { class: `tag${c.provider === 'cryptopro' ? '' : ' tag--muted'}`, text: t(`signature.provider.${c.provider}`) }),
               el('span', { class: 'muted', text: certWhere(c) }),
             ]),
+            c.removable && canSign && el('button', { class: 'link', type: 'button', onclick: async (e) => {
+              e.preventDefault();
+              try { if (await signer().removeContainer(c.id)) { ui.certs = null; toast(t('keys.removed')); } } catch (err) { if (err?.code !== 'E_CANCELLED') toast(reasonText(err?.code || 'sign.error')); }
+              render();
+            }, text: t('keys.remove') }),
             !c.valid && el('span', { class: 'cert__why', text: t(`signature.reason.${c.invalidReason || 'invalid'}`, { date: fmtDateTime(c.invalidReason === 'notYet' ? c.notBefore : c.notAfter) }) }),
           ]),
         ]))),
@@ -2082,8 +2138,48 @@ function renderSignature() {
     ]),
     !canSign && el('p', { class: 'hint', text: t('signature.onlySigner') }),
     ...renderSignLog(),
+    ...renderKeySources(canSign),
     ...renderDocuments(canSign, chosen),
     chosen && chosen.provider !== 'cryptopro' && el('p', { class: 'hint', text: t('signature.jexNote') }),
+  ];
+}
+
+/**
+ * Откуда берутся ключи и как добавить свой: считыватели (что Pier видит прямо
+ * сейчас), контейнер с диска (Pier копирует его к себе), КриптоПро CSP.
+ */
+function renderKeySources(canSign) {
+  const s = signer();
+  const readers = ui.readers || [];
+  const add = async () => {
+    try {
+      const added = await s.addContainer();
+      ui.certs = null;
+      toast(added.length ? t('keys.added', { name: describeCertificate(added[0]).owner }) : t('keys.addedNoCert'));
+    } catch (e) { if (e?.code !== 'E_CANCELLED') toast(reasonText(e?.code || 'sign.error')); }
+    render();
+  };
+  return [
+    el('h3', { text: t('keys.title') }),
+    !s.demo && el('div', { class: 'readers' }, [
+      el('b', { text: t('keys.readers') }),
+      !ui.pcsc ? el('p', { class: 'muted', text: t('keys.noPcsc') })
+        : !readers.length ? el('p', { class: 'muted', text: t('keys.noReaders') })
+          : el('ul', { class: 'readers__list' }, readers.map((r) => el('li', {}, [
+            el('span', { class: `dot dot--${r.error ? 'bad' : r.cardPresent ? 'ok' : 'idle'}` }),
+            el('span', { text: r.name }),
+            el('span', { class: 'muted', text: r.error ? r.error : r.cardPresent ? t('keys.containers', { n: r.containers || 0 }) : t('keys.noCard') }),
+          ]))),
+    ]),
+    el('div', { class: 'keyways' }, [
+      el('section', { class: 'keyway' }, [el('b', { text: t('keys.token.title') }), el('p', { text: t('keys.token.text') })]),
+      el('section', { class: 'keyway' }, [
+        el('b', { text: t('keys.disk.title') }), el('p', { text: t('keys.disk.text') }),
+        s.canAdd ? el('button', { class: 'btn', type: 'button', disabled: !canSign, onclick: add, text: t('keys.disk.add') })
+          : !s.demo && el('p', { class: 'hint', text: t('keys.disk.needPier') }),
+      ]),
+      el('section', { class: 'keyway' }, [el('b', { text: t('keys.csp.title') }), el('p', { text: t('keys.csp.text') })]),
+    ]),
   ];
 }
 
@@ -2171,10 +2267,12 @@ async function signDocumentNow(documentId, certId) {
 async function loadCertificates() {
   ui.certsLoading = true;
   try {
-    let { certificates, needsPin } = await signer().certificates();
+    let { certificates, needsPin, readers = [], pcsc = true } = await signer().certificates();
     // Токен прячет сертификаты за PIN: хост сам спросит его, страница PIN не видит.
-    if (needsPin && !certificates.length) ({ certificates } = await signer().certificates({ unlock: true }));
+    if (needsPin && !certificates.length) ({ certificates, readers = readers } = await signer().certificates({ unlock: true }));
     ui.certs = rankCertificates(certificates);
+    ui.readers = readers;
+    ui.pcsc = pcsc;
   } catch (e) {
     ui.certs = [];
     if (e?.code !== 'E_CANCELLED') toast(reasonText(e?.code || 'sign.error'));

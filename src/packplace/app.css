@@ -482,3 +482,15 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 88px; }
 .bar.fit-4 .who__name { display: none; }
 .bar.fit-4 .bar__devices { gap: 4px; }
 .bar__brand { overflow: hidden; min-inline-size: 30px; }
+
+/* Откуда берутся ключи: считыватели — как есть сейчас; три пути добавить свой. */
+.readers { max-inline-size: 860px; padding: 14px 16px; border-radius: var(--r-m); background: var(--paper); margin-block-end: 10px; }
+.readers p { margin: 6px 0 0; }
+.readers__list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.readers__list li { display: flex; gap: 10px; align-items: baseline; }
+.dot { flex: none; inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--rule); align-self: center; }
+.dot--ok { background: var(--pass); }
+.dot--bad { background: var(--reject); }
+.keyways { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; max-inline-size: 860px; margin-block-end: 8px; }
+.keyway { padding: 14px 16px; border-radius: var(--r-m); background: var(--paper); display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.keyway p { margin: 0; font-size: 14px; color: var(--ink-2); }

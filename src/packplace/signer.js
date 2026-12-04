@@ -35,6 +35,7 @@ export function describeCertificate(c, now = Date.now()) {
     hardware: !!c.hardware,
     reader: c.reader || '',
     containerName: c.containerName || '',
+    removable: !!c.removable,
     gost: c.kind === 'gost' || /^gost/.test(c.algorithm || ''),
     qualified: c.qualified !== false,
     provider: c.provider || (c.source === 'cryptopro' ? 'cryptopro' : c.kind === 'gost' ? 'jex' : 'system'),
@@ -58,7 +59,18 @@ export function pierSigner(epwa) {
     async certificates({ unlock = false } = {}) {
       const r = await epwa.sign.certificates(unlock ? { unlock: true } : undefined);
       cache = r.certificates || [];
-      return { certificates: cache, needsPin: !!r.needsPin };
+      // readers — настоящие считыватели PC/SC: вставлен ли токен, сколько на нём контейнеров.
+      return { certificates: cache, needsPin: !!r.needsPin, readers: r.readers || [], pcsc: r.pcsc !== false };
+    },
+    /** Pier показывает выбор папки контейнера и копирует его к себе (Pier 0.12+). */
+    canAdd: typeof epwa?.sign?.addContainer === 'function',
+    async addContainer() {
+      const r = await epwa.sign.addContainer();
+      return r.certificates || [];
+    },
+    async removeContainer(certId) {
+      const cert = cache.find((c) => c.id === certId) || certId;
+      return (await epwa.sign.removeContainer(cert)).removed;
     },
     async sign(certId, data, { detached = false, name } = {}) {
       const cert = cache.find((c) => c.id === certId) || certId;
