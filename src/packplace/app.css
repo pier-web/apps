@@ -80,7 +80,9 @@ html.emu-open .app { padding-inline-end: 372px; }
 .muted { color: var(--ink-2); }
 .hint { color: var(--ink-2); font-size: 13.5px; max-inline-size: 68ch; margin: 8px 0 0; }
 .empty-state { margin: 0; padding: 18px; color: var(--ink-2); border: 1px dashed var(--rule); border-radius: var(--r-m); }
-.who { display: inline-flex; align-items: center; gap: 8px; font-weight: 560; }
+.who { display: inline-flex; align-items: center; gap: 8px; font-weight: 560; white-space: nowrap; }
+.who__role { color: var(--ink-2); font-weight: 500; }
+.who__role::before { content: "·"; margin-inline-end: 8px; color: var(--ink-3); }
 .avatar { display: inline-grid; place-items: center; inline-size: 30px; block-size: 30px; border-radius: 50%; background: var(--kraft); color: #fff; font-size: 12px; font-weight: 700; }
 .avatar--lg { inline-size: 56px; block-size: 56px; font-size: 20px; }
 .tag { flex: none; padding: 2px 8px; border-radius: 4px; background: color-mix(in srgb, var(--kraft) 18%, transparent); color: var(--kraft-ink); font-size: 12.5px; font-weight: 650; }
@@ -102,6 +104,13 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 88px; }
 .bar__brand b::after { content: ""; display: inline-block; inline-size: 1px; block-size: 14px; background: var(--rule); margin-inline-start: 10px; vertical-align: -2px; }
 .bar__devices { display: flex; gap: 6px; margin-inline-start: auto; flex-wrap: wrap; }
 .bar__extra { display: flex; gap: 10px; align-items: center; }
+/* Язык — список, а не пара кнопок: языков будет больше двух. */
+.langsw { position: relative; display: inline-flex; align-items: center; gap: 6px; block-size: 32px; padding: 0 8px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink-2); cursor: pointer; }
+.langsw:hover { color: var(--ink); }
+.langsw:focus-within { outline: 2px solid var(--kraft); outline-offset: 1px; }
+.langsw__now { font-size: 13px; font-weight: 700; letter-spacing: 0.03em; }
+.langsw select { --app-region: no-drag; position: absolute; inset: 0; inline-size: 100%; opacity: 0; cursor: pointer; font: inherit; }
+.setup__brand .langsw { margin-inline-start: auto; }
 /* Устройство — табличка с точкой: зелёная работает, жёлтая сомневается, красная нет. */
 .dev { display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px 5px 8px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 5%, transparent); font-size: 13px; font-weight: 560; color: var(--ink-2); }
 .dev svg { order: 0; color: var(--ink-3); }
@@ -428,12 +437,17 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 88px; }
 /* Шапка всегда в одну строку. Тесноту мерим шириной самой шапки (виртуальный
    сканер её сужает), а не окна: сначала прячутся подписи устройств, потом
    «Packplace», потом имя сотрудника — значки устройств не переносятся никогда. */
-.bar { flex-wrap: nowrap; container: bar / inline-size; }
+.bar { flex-wrap: nowrap; }
 .bar__brand, .bar__extra { flex: none; }
 .bar__brand { min-inline-size: 0; flex-shrink: 1; }
-.bar__ws { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Сжимается только название места (с многоточием); знак и «Packplace» — никогда. */
+.bar__logo, .bar__brand b { flex: none; white-space: nowrap; }
+.bar__ws { min-inline-size: 4ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bar__devices { flex-wrap: nowrap; flex: none; }
-.bar__extra .who > span:not(.avatar) { white-space: nowrap; }
-@container bar (max-width: 1180px) { .dev__label { display: none; } }
-@container bar (max-width: 900px) { .bar__brand b { display: none; } }
-@container bar (max-width: 760px) { .bar__extra .who > span:not(.avatar) { display: none; } .bar__devices { gap: 4px; } }
+/* Уступки шапки ставит fitBar() по факту тесноты (fit-1 … fit-4). */
+.bar.fit-1 .dev__label { display: none; }
+.bar.fit-2 .who__role { display: none; }
+.bar.fit-3 .bar__brand b { display: none; }
+.bar.fit-4 .who__name { display: none; }
+.bar.fit-4 .bar__devices { gap: 4px; }
+.bar__brand { overflow: hidden; min-inline-size: 30px; }

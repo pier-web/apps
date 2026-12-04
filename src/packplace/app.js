@@ -46,8 +46,19 @@ const MANIFEST_URL = new URL('manifest.webmanifest', location.href).href;
 const $ = (id) => document.getElementById(id);
 
 // ---------- Строки ----------
-const wantsRu = (navigator.language || '').toLowerCase().startsWith('ru');
-const deviceLang = ['en', 'ru', 'pseudo'].includes(params.get('lang')) ? params.get('lang') : (localStorage.getItem('packplace.lang') || (wantsRu ? 'ru' : 'en'));
+// Языки — те, для которых есть каталог строк: новый язык = новый каталог в
+// strings.js, без правок интерфейса (переключатель, профили, настройки места).
+const LANGS = Object.keys(STRINGS);
+const isLang = (l) => LANGS.includes(l) || l === 'pseudo';
+/** Название языка на нём самом: «Русский», «English», «Türkçe». */
+function langName(lang) {
+  try {
+    const name = new Intl.DisplayNames([lang], { type: 'language' }).of(lang);
+    return name.charAt(0).toLocaleUpperCase(lang) + name.slice(1);
+  } catch { return lang; }
+}
+const systemLang = [...(navigator.languages || []), navigator.language || ''].map((l) => l.toLowerCase().split('-')[0]).find((l) => LANGS.includes(l)) || 'en';
+const deviceLang = isLang(params.get('lang')) ? params.get('lang') : (isLang(localStorage.getItem('packplace.lang')) ? localStorage.getItem('packplace.lang') : systemLang);
 const catalogs = { ...STRINGS, pseudo: pseudoCatalog(STRINGS.en) };
 let t = createTranslator(catalogs, [deviceLang]);
 let promptLang = [deviceLang];
@@ -61,6 +72,47 @@ function tp(key) {
   const id = `${def.id}@${def.version}`;
   if (!tpCache.has(id)) tpCache.set(id, createTranslator({ ...def.messages, pseudo: pseudoCatalog(def.messages.en) }, promptLang));
   return tpCache.get(id)(key);
+}
+
+/** Язык экрана места до входа: явный ?lang, иначе язык места (настройка владельца), иначе системы. */
+function screenLang() {
+  const forced = params.get('lang');
+  if (isLang(forced)) return forced;
+  return cfg?.org?.lang || deviceLang;
+}
+
+/**
+ * Переключатель языка в шапке. До входа меняет язык места (экран входа видят все),
+ * после входа — язык вошедшего сотрудника, и он сохраняется в его профиле: в
+ * следующий раз интерфейс откроется на нём сам.
+ */
+function langSwitch() {
+  const now = LANGS.includes(t.lang) ? t.lang : 'en';
+  const pick = async (lang) => {
+    if (lang === now) return;
+    if (session) {
+      session.user.lang = lang;
+      const stored = cfg.users.find((u) => u.id === session.user.id);
+      if (stored) stored.lang = lang;
+      await saveConfig();
+    } else if (cfg) {
+      cfg.org.lang = lang;
+      // Демо-место названо на языке, на котором его открыли.
+      if (cfg.demo) { setLanguage(lang); cfg.org.name = t('demo.org'); cfg.workstation.name = t('demo.ws'); }
+      await saveConfig();
+    } else {
+      localStorage.setItem('packplace.lang', lang);
+    }
+    if (params.has('lang')) { params.delete('lang'); history.replaceState(null, '', `${location.pathname}${params.size ? `?${params}` : ''}`); }
+    setLanguage(lang);
+    render();
+  };
+  // В шапке виден только код языка — она и так тесная; полные названия — в списке.
+  return el('label', { class: 'langsw', title: t('lang.label') }, [
+    icon('globe', 16),
+    el('span', { class: 'langsw__now', 'aria-hidden': 'true', text: now.toUpperCase() }),
+    el('select', { 'aria-label': t('lang.label'), onchange: (e) => pick(e.target.value) }, LANGS.map((lang) => el('option', { value: lang, lang, selected: lang === now, text: langName(lang) }))),
+  ]);
 }
 
 function setLanguage(lang) {
@@ -107,6 +159,7 @@ const ICONS = {
   gear: ['M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z', 'M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.5 7.5 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 2.6-1.5l2.4 1 2-3.4z'],
   flask: ['M9 3h6', 'M10 3v6l-5 9a1.5 1.5 0 0 0 1.3 2.2h11.4A1.5 1.5 0 0 0 19 18l-5-9V3', 'M7.5 14h9'],
   close: ['M6 6l12 12', 'M18 6L6 18'],
+  globe: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M3 12h18', 'M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z'],
   box: ['M3 7l9-4 9 4-9 4z', 'M3 7v10l9 4 9-4V7', 'M12 11v10'],
   scale: ['M4 20h16', 'M6 20l2-9h8l2 9', 'M12 11V6', 'M8 6h8', 'M10.5 15.5h3'],
 };
@@ -174,7 +227,7 @@ let idleTimer = null;
 function defaultConfig() {
   return {
     version: 1,
-    org: { id: randomId(6), createdAt: Date.now(), name: '', inn: '', lang: deviceLang === 'ru' ? 'ru' : 'en', languages: ['ru', 'en'], settings: { deferKizCheck: false, idleMinutes: 10, scanWindowMs: 300 } },
+    org: { id: randomId(6), createdAt: Date.now(), name: '', inn: '', lang: LANGS.includes(deviceLang) ? deviceLang : 'en', languages: [...LANGS], settings: { deferKizCheck: false, idleMinutes: 10, scanWindowMs: 300 } },
     users: [],
     workstation: { id: 'WS1', name: '', accepts: 'any', warehouse: null, scanners: [], printer: null, printerConfig: { ...DEFAULT_PRINTER } },
     integrations: { wb: { enabled: false }, ozon: { enabled: false, clientId: '' }, gismt: { enabled: false, env: 'production' } },
@@ -222,7 +275,7 @@ async function boot() {
   if (!cfg) { view = 'setup'; render(); return; }
   orgKey = await secrets.get('org-key');
   if (!orgKey) { orgKey = newOrgKey(); await secrets.set('org-key', orgKey); }
-  setLanguage(deviceLang);
+  setLanguage(screenLang());
 
   gismt = gismtSession({ secrets, onChange: onGismtChange });
   await gismt.load();
@@ -571,7 +624,7 @@ function speakPrompt() {
   if (key === lastSpoken) return;
   lastSpoken = key;
   const u = new SpeechSynthesisUtterance(tp(engine.state.prompt));
-  u.lang = t.lang === 'ru' ? 'ru-RU' : 'en-US';
+  u.lang = t.lang === 'pseudo' ? 'en' : t.lang;
   speechSynthesis.cancel();
   speechSynthesis.speak(u);
 }
@@ -659,7 +712,7 @@ async function logout(reason = 'logout') {
   supervisor = null;
   clearFeedback();
   sound.stopRepeat();
-  setLanguage(deviceLang);
+  setLanguage(screenLang());
   view = 'login';
   render();
 }
@@ -1067,7 +1120,25 @@ function render() {
   drawer.hidden = !(emulatorOpen && view !== 'setup' && coordinator);
   root.classList.toggle('emu-open', !drawer.hidden);
   if (!drawer.hidden) drawer.replaceChildren(renderEmulator());
+  fitBar();
 }
+
+/**
+ * Шапка в одну строку при любой ширине и любом языке. Пороги по ширине не годятся:
+ * длина подписей зависит от языка, роли и набора кнопок экрана. Поэтому шапка
+ * уступает по шагам, пока название места не перестанет обрезаться: подписи
+ * устройств → роль → «Packplace» → имя (остаётся аватар). Уступки — классы fit-N.
+ */
+const FIT_STEPS = 4;
+function fitBar() {
+  const bar = document.querySelector('.bar');
+  if (!bar) return;
+  const ws = bar.querySelector('.bar__ws');
+  const tight = () => bar.scrollWidth > bar.clientWidth + 1 || (ws && ws.scrollWidth > ws.clientWidth + 1);
+  for (let i = 1; i <= FIT_STEPS; i++) bar.classList.remove(`fit-${i}`);
+  for (let i = 1; i <= FIT_STEPS && tight(); i++) bar.classList.add(`fit-${i}`);
+}
+new ResizeObserver(() => fitBar()).observe(document.documentElement);
 
 /** Честный знак: none — проверка не настроена; unknown — ещё не спрашивали; ready/degraded. */
 function kizState() {
@@ -1099,7 +1170,7 @@ function topBar(extra = []) {
       dot('wifi', netState, isRemote() ? t(`device.server.${netState}`, { n: coordinator?.status.pending || 0 }) : t(`device.net.${netState}`)),
       dot('kiz', kizState(), t(`device.kiz.${kizState()}`)),
     ]),
-    el('div', { class: 'bar__extra' }, extra),
+    el('div', { class: 'bar__extra' }, [langSwitch(), ...extra]),
   ]);
 }
 
@@ -1158,7 +1229,7 @@ function renderSetup() {
   const steps = ['setup.line.1', 'setup.line.2', 'setup.line.3', 'setup.line.4'];
   return el('main', { class: 'setup' }, [
     el('section', { class: 'setup__intro' }, [
-      el('div', { class: 'setup__brand' }, [el('span', { class: 'bar__logo', 'aria-hidden': 'true' }, icon('box', 18)), el('b', { text: t('app.title') })]),
+      el('div', { class: 'setup__brand' }, [el('span', { class: 'bar__logo', 'aria-hidden': 'true' }, icon('box', 18)), el('b', { text: t('app.title') }), langSwitch()]),
       el('h1', { class: 'setup__title', text: t('setup.title') }),
       el('p', { class: 'setup__lead', text: t('setup.lead') }),
       el('ol', { class: 'setup__line', 'aria-label': t('setup.lineLabel') }, steps.map((k) => el('li', { text: t(k) }))),
@@ -1204,7 +1275,7 @@ function renderLogin() {
   ]) : el('div', { class: 'users' }, users.map((u) => el('button', { class: 'user', type: 'button', onclick: () => { ui.pinUser = u; ui.pin = ''; render(); } }, [
     el('span', { class: 'avatar avatar--lg', text: initials(u.name) }),
     el('span', { class: 'user__name', text: u.name }),
-    el('span', { class: 'user__role', text: t(`role.${u.role}`) }),
+    el('span', { class: 'user__role', text: (u.lang || cfg.org.lang) === t.lang ? t(`role.${u.role}`) : `${t(`role.${u.role}`)} · ${langName(u.lang || cfg.org.lang)}` }),
   ])));
   return el('div', { class: 'login' }, [
     topBar(),
@@ -1351,7 +1422,7 @@ function renderOperator() {
   return el('div', { class: `op op--${toneClass}` }, [
     topBar([
       el('span', { class: 'chip-wf', text: t(`workflow.${engine.definition.id}`) }),
-      el('span', { class: 'who' }, [el('span', { class: 'avatar', text: initials(session.user.name) }), el('span', { text: session.user.name })]),
+      el('span', { class: 'who' }, [el('span', { class: 'avatar', text: initials(session.user.name) }), el('span', { class: 'who__name', text: session.user.name })]),
       can('console') && el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => { view = 'console'; render(); }, text: t('nav.console') }),
     ]),
     rail,
@@ -1427,7 +1498,7 @@ function renderConsole() {
   }[consoleTab];
   return el('div', { class: 'console' }, [
     topBar([
-      el('span', { class: 'who' }, [el('span', { class: 'avatar', text: initials(session.user.name) }), el('span', { text: `${session.user.name} · ${t(`role.${session.user.role}`)}` })]),
+      el('span', { class: 'who' }, [el('span', { class: 'avatar', text: initials(session.user.name) }), el('span', { class: 'who__name', text: session.user.name }), el('span', { class: 'who__role', text: t(`role.${session.user.role}`) })]),
       can('pack') && el('button', { class: 'btn btn--primary', type: 'button', onclick: () => { view = 'operator'; render(); }, text: t('nav.pack') }),
       el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => logout('logout'), text: t('nav.logout') }),
     ]),
@@ -1853,7 +1924,7 @@ function renderUsers() {
     el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.users') }), el('button', { class: 'btn btn--primary', type: 'button', onclick: () => editUser(null), text: t('users.add') })]),
     table([t('users.col.name'), t('users.col.role'), t('users.col.lang'), t('users.col.card'), ''], cfg.users.map((u) => [
       el('span', { class: 'who' }, [el('span', { class: 'avatar', text: initials(u.name) }), u.name]),
-      t(`role.${u.role}`), u.lang === 'ru' ? 'Русский' : 'English',
+      t(`role.${u.role}`), langName(u.lang || cfg.org.lang),
       t('users.cardVersion', { n: u.cardVersion || 1 }),
       el('div', { class: 'hstack' }, [
         el('button', { class: 'btn btn--small', type: 'button', onclick: () => showCard(u), text: t('users.card') }),
@@ -1884,7 +1955,7 @@ function editUser(user) {
     el('h2', { text: user ? t('users.edit') : t('users.add') }),
     field(t('users.col.name'), el('input', { name: 'name', required: true, value: user?.name || '' })),
     field(t('users.col.role'), el('select', { name: 'role' }, roles.map((r) => el('option', { value: r, selected: (user?.role || 'operator') === r, text: t(`role.${r}`) })))),
-    field(t('users.col.lang'), el('select', { name: 'lang' }, [['ru', 'Русский'], ['en', 'English']].map(([v, n]) => el('option', { value: v, selected: (user?.lang || cfg.org.lang) === v, text: n })))),
+    field(t('users.col.lang'), el('select', { name: 'lang' }, LANGS.map((v) => el('option', { value: v, lang: v, selected: (user?.lang || cfg.org.lang) === v, text: langName(v) })))),
     field(t('users.pin'), el('input', { name: 'pin', type: 'password', inputmode: 'numeric', minlength: user ? 0 : 4, autocomplete: 'new-password' }), user ? t('users.pinKeep') : null),
     el('div', { class: 'hstack' }, [el('button', { class: 'btn btn--primary', value: 'ok', text: t('common.save') }), el('button', { class: 'link', value: '', formnovalidate: true, text: t('common.cancel') })]),
   ]));
@@ -2119,7 +2190,7 @@ function renderSettings() {
       el('h3', { text: t('settings.org') }),
       field(t('setup.org'), el('input', { value: org.name, onchange: async (e) => { org.name = e.target.value.trim(); await saveConfig(); } })),
       field(t('setup.inn'), el('input', { value: org.inn, onchange: async (e) => { org.inn = e.target.value.trim(); await saveConfig(); } })),
-      field(t('settings.orgLang'), el('select', { onchange: async (e) => { org.lang = e.target.value; await saveConfig(); } }, [['ru', 'Русский'], ['en', 'English']].map(([v, n]) => el('option', { value: v, selected: org.lang === v, text: n })))),
+      field(t('settings.orgLang'), el('select', { onchange: async (e) => { org.lang = e.target.value; await saveConfig(); } }, LANGS.map((v) => el('option', { value: v, lang: v, selected: org.lang === v, text: langName(v) })))),
       field(t('settings.idle'), el('input', { type: 'number', min: 1, max: 120, value: org.settings.idleMinutes, onchange: async (e) => { org.settings.idleMinutes = Number(e.target.value) || 10; await saveConfig(); } })),
       el('label', { class: 'check' }, [el('input', { type: 'checkbox', checked: !!org.settings.voice, onchange: async (e) => { org.settings.voice = e.target.checked; await saveConfig(); } }), el('span', { text: t('settings.voice') })]),
       field(t('settings.scanWindow'), el('input', { type: 'number', min: 50, max: 2000, step: 50, value: org.settings.scanWindowMs, onchange: async (e) => { org.settings.scanWindowMs = Number(e.target.value) || 300; await saveConfig(); } })),
@@ -2355,7 +2426,7 @@ async function demoConfig() {
     ['U1', 'Анна Петрова', 'operator', 'ru', '1111'],
     ['U2', 'John Smith', 'operator', 'en', '2222'],
     ['U3', 'Мария Иванова', 'supervisor', 'ru', '3333'],
-    ['U4', 'Admin', 'owner', deviceLang === 'ru' ? 'ru' : 'en', '0000'],
+    ['U4', 'Admin', 'owner', LANGS.includes(deviceLang) ? deviceLang : 'en', '0000'],
     ['U5', 'Ольга Сидорова', 'signer', 'ru', '5555'],
   ];
   for (const [id, name, role, lang, pin] of users) c.users.push({ id, name, role, lang, pin: await hashPin(pin), cardVersion: 1 });
