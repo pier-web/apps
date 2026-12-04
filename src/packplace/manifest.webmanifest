@@ -2,7 +2,7 @@
   "id": "/packplace/",
   "name": "Packplace",
   "short_name": "Packplace",
-  "description": "A packing station for Wildberries and Ozon FBS orders. The scanner leads the packer through item, marking code and label; wrong items, reused or foreign Chestny ZNAK codes and another order's label are blocked before they ship. HID POS and COM scanners, raw TSPL/ZPL label printing, a tamper-evident shift journal, recovery after a crash or power loss.",
+  "description": "A packing station for Wildberries and Ozon FBS orders. The packer scans the item, its marking code and the label, and Packplace checks every scan against the order: a wrong item, a reused or foreign Chestny ZNAK code or another order's label is caught before the box ships. HID POS and COM scanners, raw TSPL/ZPL label printing, a tamper-evident shift journal, recovery after a crash or power loss.",
   "lang": "en",
   "dir": "ltr",
   "start_url": "/packplace/",
@@ -30,7 +30,7 @@
     "ru": {
       "name": "Packplace",
       "short_name": "Packplace",
-      "description": "Рабочее место сборки FBS-заказов Wildberries и Ozon. Сканер ведёт упаковщика: товар, код маркировки, стикер; не тот товар, повторный или чужой код Честного знака и стикер другого заказа блокируются до отгрузки. Сканеры HID POS и COM, прямая печать этикеток TSPL/ZPL, журнал смены с защитой от правки, восстановление после сбоя и отключения питания."
+      "description": "Рабочее место упаковки FBS-заказов Wildberries и Ozon. Упаковщик сканирует товар, код маркировки и стикер, а Packplace сверяет каждый скан с заказом: не тот товар, повторный или чужой код Честного знака и стикер другого заказа отсекаются до отгрузки. Сканеры HID POS и COM, прямая печать этикеток TSPL/ZPL, журнал смены с защитой от правки, восстановление после сбоя и отключения питания."
     }
   }
 }
