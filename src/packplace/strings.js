@@ -14,7 +14,7 @@ const en = {
   'demo.ws': 'Packing table 1',
 
   'setup.title': "A new packing station",
-  'setup.lead': "A packing station for Wildberries and Ozon FBS orders: every order leaves with the right item, marking and label.",
+  'setup.lead': "A packing station for Wildberries and Ozon FBS orders. It prevents mix-ups, marking errors and swapped labels.",
   'setup.org': "Organisation",
   'setup.inn': 'Tax ID (INN)',
   'setup.ws': 'Station name',
@@ -713,7 +713,7 @@ const ru = {
   'demo.ws': 'Стол упаковки 1',
 
   'setup.title': "Новое место упаковки",
-  'setup.lead': "Рабочее место упаковщика FBS-заказов Wildberries и Ozon: каждый заказ уходит с тем товаром, той маркировкой и тем стикером.",
+  'setup.lead': "Рабочее место упаковщика FBS-заказов Wildberries и Ozon. Защищает от пересорта, ошибок маркировки и перепутанных стикеров.",
   'setup.org': "Организация",
   'setup.inn': 'ИНН',
   'setup.ws': 'Название места',
