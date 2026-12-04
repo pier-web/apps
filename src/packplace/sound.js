@@ -20,20 +20,38 @@ export function createSound() {
   let ctx = null;
   let volume = 0.8;
   let repeatTimer = null;
+  let keepAlive = null;
   const ensure = () => {
     if (!ctx) {
       const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
       if (!AC) return null;
-      ctx = new AC();
+      ctx = new AC({ latencyHint: 'interactive' });
     }
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    // WebKit (Pier на macOS, Safari) останавливает аудиовыход, когда в контексте
+    // ничего не играет, и следующий сигнал ждёт его запуска 300–400 мс — упаковщик
+    // слышит «принято» уже после того, как потянулся за следующим товаром.
+    // Неслышимый непрерывный источник держит выход включённым: сигнал звучит сразу.
+    if (!keepAlive && ctx.state !== 'closed') {
+      try {
+        const source = ctx.createConstantSource ? ctx.createConstantSource() : ctx.createOscillator();
+        const silent = ctx.createGain();
+        // Не ноль: нулевой поток WebKit может счесть тишиной и всё равно усыпить выход.
+        // 1e-4 (около −80 дБ, единицы младшего бита 16-битного звука) на слух не слышно.
+        silent.gain.value = 1e-4;
+        source.connect(silent).connect(ctx.destination);
+        source.start();
+        keepAlive = source;
+      } catch { /* без поддержки — звук просто как раньше */ }
+    }
     return ctx;
   };
   function play(name) {
     const pattern = PATTERNS[name];
     const ac = ensure();
     if (!pattern || !ac || volume <= 0) return;
-    let t = ac.currentTime + 0.01;
+    // Начало — сразу: выход уже работает, запас нужен лишь на один квант рендеринга.
+    let t = ac.currentTime + 0.003;
     for (const note of pattern) {
       t += note.gap || 0;
       const osc = ac.createOscillator();
