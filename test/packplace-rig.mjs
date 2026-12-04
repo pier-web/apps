@@ -44,7 +44,7 @@ export const ORG = { id: 'ACME01', name: 'Acme' };
  * Стенд. shared — общие координатор/площадки/часы (два места на одном
  * координаторе) или восстановление после аварии (store из crash()).
  */
-export async function makeRig({ store = memoryStore(), clock: givenClock = null, workstation = 'WS1', shared = null, printerMode = 'ok', resume = false, orgKey = null, accepts = 'any', client = null } = {}) {
+export async function makeRig({ store = memoryStore(), clock: givenClock = null, workstation = 'WS1', shared = null, printerMode = 'ok', resume = false, orgKey = null, accepts = 'any', client = null, definition = fbsPacking } = {}) {
   const clock = givenClock || shared?.clock || fakeClock();
   const key = orgKey || shared?.orgKey || newOrgKey();
   const wb = shared?.wb || demoMarketplace('wb', { now: clock.now() });
@@ -69,7 +69,7 @@ export async function makeRig({ store = memoryStore(), clock: givenClock = null,
   const commands = [];
   const errors = [];
   const engine = createEngine({
-    definition: fbsPacking,
+    definition,
     registry: registry(env),
     journal,
     clock,

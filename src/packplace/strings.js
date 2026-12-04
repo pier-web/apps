@@ -504,6 +504,15 @@ const en = {
   'settings.revoke': "Revoke",
   'settings.revoked': "Revoked",
   'settings.wsLastSeen': "Last seen",
+  'workflow.fbs-packing': "From the item",
+  'workflow.fbs-by-task': "From the task",
+  'workflow.returns': "Returns",
+  'workflow.production-packing': "Production",
+  'workflow.label': "process",
+  'workflow.only': "Only one process is assigned to this station",
+  'workflow.switched': "Process: {name}",
+  'reason.workflow.badSignature': "The process definition is not signed by the server",
+  'reason.workflow.invalid': "The process definition failed validation",
 };
 
 const ru = {
@@ -1007,6 +1016,15 @@ const ru = {
   'settings.revoke': "Отозвать",
   'settings.revoked': "Отозвано",
   'settings.wsLastSeen': "Последний раз на связи",
+  'workflow.fbs-packing': "От товара",
+  'workflow.fbs-by-task': "От задания",
+  'workflow.returns': "Возвраты",
+  'workflow.production-packing': "Производство",
+  'workflow.label': "процесс",
+  'workflow.only': "Этому месту назначен только один процесс",
+  'workflow.switched': "Процесс: {name}",
+  'reason.workflow.badSignature': "Определение процесса не подписано сервером",
+  'reason.workflow.invalid': "Определение процесса не прошло проверку",
 };
 
 export const STRINGS = { en, ru };

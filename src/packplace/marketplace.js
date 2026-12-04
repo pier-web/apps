@@ -76,6 +76,9 @@ export const actions = {
   'order.matchAndLease': ({ barcode }, { instance, env }) => call(() => env.coordinator.matchAndLease({
     barcode, workstation: env.workstation.id, instanceId: instance.id, accepts: env.workstation.accepts || 'any', warehouse: env.workstation.warehouse || null,
   })),
+  'order.leaseNext': (_input, { instance, env }) => call(() => env.coordinator.leaseNext({
+    workstation: env.workstation.id, instanceId: instance.id, accepts: env.workstation.accepts || 'any', warehouse: env.workstation.warehouse || null,
+  })),
   'order.addItem': ({ orderId, leaseId, barcode }, { instance, env }) => call(() => env.coordinator.addItem({ orderId, leaseId, barcode, op: op(instance) })),
   'kiz.attach': async ({ orderId, leaseId, kizId }, { instance, env }) => {
     const code = await env.marking.get(kizId);

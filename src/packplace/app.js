@@ -15,6 +15,7 @@ import { openCoordinator } from './coordinator.js';
 import { openRemoteCoordinator, httpTransport } from './remote.js';
 import { registry, labelPreparer } from './marketplace.js';
 import { WORKFLOWS } from './workflows.js';
+import { openDefinitions } from './definitions.js';
 import { makeEvent } from './events.js';
 import { intake, openMarking, redactEvent } from './intake.js';
 import { COMMANDS, commandToken, cardToken, newOrgKey, randomId, hashPin, checkPin } from './tokens.js';
@@ -357,74 +358,78 @@ async function openShift() {
   ui.rejected = journal.records().filter((r) => r.kind === 'rejected').length;
 }
 
-async function startEngine() {
-  const def = WORKFLOWS['fbs-packing'];
-  const reg = registry(workEnv());
+let definitions = null;
+
+/** Процессы этого места (ТЗ 5.3): по умолчанию «от товара» и «от задания». */
+const stationWorkflows = () => (cfg.workstation.workflows?.length ? cfg.workstation.workflows : ['fbs-packing', 'fbs-by-task']).filter((id) => definitions.get(id));
+
+function validate(def) {
+  return validateDefinition(def, registry(workEnv()), { languages: cfg.org.languages });
+}
+
+/**
+ * Движок под определение. Восстановление идёт на той версии, на которой
+ * экземпляр начат: обновлённое определение действует только для новых.
+ */
+async function startEngine(wantId = null) {
+  definitions ??= await openDefinitions(store, WORKFLOWS);
+  if (isRemote()) await pullDefinitions();
+  const active = await store.get('active');
+  const snap = active?.shift === shift.id && !wantId ? lastSnapshot(journal.records(), active.instance) : null;
+  const def = snap?.status === 'active'
+    ? definitions.get(snap.workflow.id, snap.workflow.version)
+    : definitions.latest(wantId || active?.workflow || stationWorkflows()[0]);
   // Определение, которое не прошло валидатор, не исполняется (ТЗ 3.3).
-  const check = validateDefinition(def, reg, { languages: cfg.org.languages });
+  const check = validate(def);
   if (!check.ok) { console.error('workflow rejected', check.errors); throw new Error('workflow.invalid'); }
+  engine?.stop();
   engine = createEngine({
     definition: def,
-    registry: reg,
+    registry: registry(workEnv()),
     journal,
     redact: redactEvent,
     scanWindowMs: cfg.org.settings.scanWindowMs ?? 300,
     meta: { workstation: cfg.workstation.id, operator: session?.user.id ?? null, shift: shift.id },
     hooks: { onSignal, onCommit, onCommand, onError: (e) => console.error(e) },
   });
-  const active = await store.get('active');
-  const snap = active?.shift === shift.id ? lastSnapshot(journal.records(), active.instance) : null;
   if (snap && snap.status === 'active') await engine.resume(snap);
   else await newInstance();
 }
 
+/** Определения с сервера: только с подписью закреплённого ключа (ТЗ 8.3). */
+async function pullDefinitions() {
+  try {
+    const call = httpTransport(serverFetch, cfg.coordinator.url, () => wsToken);
+    if (!cfg.coordinator.workflowKey) {
+      cfg.coordinator.workflowKey = (await call('GET', '/v1/keys')).workflowKey;
+      await saveConfig();
+    }
+    const { rejected } = await definitions.accept(await call('GET', '/v1/workflows'), cfg.coordinator.workflowKey, validate);
+    ui.rejectedWorkflows = rejected;
+  } catch { /* без связи — то, что принято раньше */ }
+}
+
 async function newInstance() {
   const inst = await engine.start({});
-  await store.put('active', { shift: shift.id, instance: inst.id });
+  await store.put('active', { shift: shift.id, instance: inst.id, workflow: engine.definition.id });
 }
 
-function workEnv() {
-  return {
-    coordinator: {
-      // Прокси: координатор создаётся раньше движка, но может пересоздаться при смене настроек.
-      matchAndLease: (a) => coordinator.matchAndLease(a), addItem: (a) => coordinator.addItem(a), attachKiz: (a) => coordinator.attachKiz(a),
-      complete: (a) => coordinator.complete(a), release: (a) => coordinator.release(a), markStickerPrinted: (a) => coordinator.markStickerPrinted(a),
-      order: (id) => coordinator.order(id), sticker: (id) => coordinator.sticker(id),
-    },
-    get workstation() { return { id: cfg.workstation.id, accepts: cfg.workstation.accepts, warehouse: cfg.workstation.warehouse }; },
-    marking: { get: (id) => marking.get(id) },
-    devices,
-    labels: labelPreparer(rasterizeSticker),
-    printerConfig: () => cfg.workstation.printerConfig,
-  };
-}
-
-function onCommit(record, instance) {
-  if (record.to === 'completed' && record.from !== 'completed') ui.done += 1;
-  if (record.kind === 'rejected') ui.rejected += 1;
-  if (instance.status === 'done') {
-    // Следующий заказ — новый экземпляр; «готово» ещё мигает на экране.
-    setTimeout(() => { if (engine.instance?.status === 'done') newInstance().then(render); }, 50);
-  }
-  if (record.seq % 10 === 0) coordinator.acceptHead({ workstation: cfg.workstation.id, shift: shift.id, hash: record.hash, count: record.seq, records: journal.records() }).catch(() => {});
-  render();
-}
-
-function onSignal({ signal, reason, params: p }) {
-  if (signal === 'accepted') { sound.play('accepted'); ui.flash = null; ui.reason = null; }
-  if (signal === 'done') { sound.play('done'); ui.flash = 'done'; ui.reason = null; setTimeout(() => { if (ui.flash === 'done') { ui.flash = null; render(); } }, 900); }
-  // Проверка КИЗ недоступна из-за истёкшего входа подписанта — сказать именно это.
-  if (reason === 'kiz.checkUnavailable' && p?.cause === 'gismt.noToken') reason = 'kiz.noToken';
-  if (signal === 'wrong') { sound.play('wrong'); ui.flash = 'wrong'; ui.reason = reason; ui.reasonParams = p; }
-  if (signal === 'error') { sound.play('error'); ui.reason = reason; ui.reasonParams = p; }
-  if (signal === 'supervisor') { sound.repeat('supervisor'); ui.reason = reason; ui.reasonParams = p; }
-  else if (signal !== 'wrong') sound.stopRepeat();
+/** «Другой процесс»: следующий из назначенных месту; только в начале процесса. */
+async function nextWorkflow() {
+  const list = stationWorkflows();
+  const i = list.indexOf(engine.definition.id);
+  const next = list[(i + 1) % list.length];
+  if (next === engine.definition.id) { toast(t('workflow.only')); return; }
+  await journal.append({ kind: 'session', action: 'workflow', workflow: next, user: session?.user.id ?? null, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
+  await startEngine(next);
+  toast(t('workflow.switched', { name: t(`workflow.${next}`) }));
   render();
 }
 
 async function onCommand(command) {
   if (command === 'SUSPEND' || command === 'LOGOUT') return logout(command === 'SUSPEND' ? 'suspend' : 'logout');
   if (command === 'END_SHIFT') return endShift();
+  if (command === 'NEXT_WORKFLOW') return nextWorkflow();
 }
 
 async function onCoordinatorEvent(e) {
@@ -1019,6 +1024,7 @@ function renderOperator() {
       can('console') && el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => { view = 'console'; render(); }, text: t('nav.console') }),
     ]),
     el('div', { class: 'counters' }, [
+      el('div', { class: 'counter counter--wf' }, [el('b', { text: t(`workflow.${engine.definition.id}`) }), el('span', { text: t('workflow.label') })]),
       counter(t('pack.counterDone'), ui.done),
       counter(t('pack.counterLeft'), remaining),
       counter(t('pack.counterBlocked'), ui.rejected),

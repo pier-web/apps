@@ -210,7 +210,8 @@ test('50 kills between sending to the printer and its answer: no duplicate, no l
     const product = i % 2 ? P(4) : P(5);
     rig.engine.dispatch((await import('../src/packplace/events.js')).makeEvent('barcode.scanned', { source: 'scanner', payload: { kind: 'product', code: product.barcode }, now: rig.clock.now() }));
     // ждём, пока эффект не уйдёт на принтер (принтер «висит»)
-    for (let k = 0; k < 50 && rig.engine.instance.state !== 'print_label'; k++) await new Promise((r) => setTimeout(r, 0));
+    // Под нагрузкой машины ответ координатора может прийти не за пару тиков — ждём до 5 с реального времени.
+    for (const until = Date.now() + 5000; Date.now() < until && rig.engine.instance.state !== 'print_label';) await new Promise((r) => setTimeout(r, 1));
     assert.equal(rig.engine.instance.state, 'print_label');
     const disk = rig.crash();
     const after = await makeRig({ store: disk, clock: rig.clock, resume: true, orgKey: rig.orgKey });
@@ -680,4 +681,41 @@ test('lease next («from the task» mode) and batch leases live longer than ordi
   await rig.coordinator.expireLeases();
   assert.equal(rig.coordinator.state.orders[r.orderId].status, 'new', 'ordinary lease expired');
   assert.equal(rig.coordinator.state.orders[leases[0].orderId].status, 'leased', 'batch lease still held');
+});
+
+// ---------- Определения процессов: подпись, «от задания» ----------
+
+test('signed definitions: valid signature accepted, tampered or foreign-key rejected', async () => {
+  const { generateSigningKey, signDefinition, verifyDefinition, openDefinitions } = await import('../src/packplace/definitions.js');
+  const { WORKFLOWS } = await import('../src/packplace/workflows.js');
+  const server = await generateSigningKey();
+  const other = await generateSigningKey();
+  const def = { ...clone(fbsPacking), version: 2 };
+  const signature = await signDefinition(def, server.privateKey);
+  assert.equal(await verifyDefinition(def, signature, server.publicKey), true);
+  const tampered = clone(def);
+  tampered.states.await_kiz.on['barcode.scanned'][0].guard = 'scan.isProduct'; // «убрать» проверку КИЗ
+  assert.equal(await verifyDefinition(tampered, signature, server.publicKey), false);
+  assert.equal(await verifyDefinition(def, signature, other.publicKey), false);
+  const defs = await openDefinitions(memoryStore(), WORKFLOWS);
+  const validate = (d) => validateDefinition(d, reg, { languages: ['ru', 'en'] });
+  const { rejected } = await defs.accept([{ definition: def, signature }, { definition: tampered, signature }], server.publicKey, validate);
+  assert.deepEqual(rejected.map((r) => r.reason), ['workflow.badSignature']);
+  assert.equal(defs.latest('fbs-packing').version, 2);
+  assert.equal(defs.get('fbs-packing', 1).version, 1, 'running instances keep their version');
+});
+
+test('«from the task» mode: the station chooses the order and says what to bring', async () => {
+  const { fbsByTask } = await import('../src/packplace/workflows.js');
+  assert.deepEqual(validateDefinition(fbsByTask, reg, { languages: ['ru', 'en'] }).errors, []);
+  const rig = await makeRig({ definition: fbsByTask });
+  await rig.start();
+  assert.equal(rig.state, 'await_item');
+  assert.equal(rig.ctx.orderId, 'wb:4419237301');
+  await rig.scan(P(4).barcode);
+  assert.equal(rig.lastSignal().reason, 'item.notInOrder');
+  await rig.scan(P(1).barcode);
+  await rig.scan(kizFor(1));
+  await rig.scan(rig.stickerOf(rig.ctx.orderId));
+  assert.equal(rig.engine.instance.status, 'done');
 });

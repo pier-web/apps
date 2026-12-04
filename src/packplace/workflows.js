@@ -336,4 +336,54 @@ export const fbsPacking = {
   },
 };
 
-export const WORKFLOWS = { [fbsPacking.id]: fbsPacking };
+/**
+ * Сборка «от задания» (ТЗ 6.3): система сама выбирает заказ по тем же правилам
+ * приоритета и говорит, что принести; дальше шаги те же, что «от товара».
+ * Собирается из fbsPacking — меняется только начало.
+ */
+function byTask() {
+  const def = JSON.parse(JSON.stringify(fbsPacking));
+  def.id = 'fbs-by-task';
+  def.version = 1;
+  def.initial = 'next_task';
+  def.states.next_task = {
+    prompt: 'task.finding',
+    icon: 'search',
+    mode: 'offline-safe',
+    invoke: {
+      action: 'order.leaseNext',
+      input: {},
+      timeoutMs: 5000,
+      onSuccess: { target: 'await_item', assign: { orderId: 'result.orderId', leaseId: 'result.leaseId', stickerCode: 'result.stickerCode', labelVersion: 'result.labelVersion' } },
+      onFailure: 'no_task',
+    },
+  };
+  def.states.no_task = {
+    type: 'error',
+    prompt: 'task.none',
+    icon: 'noOrder',
+    commands: ['NEXT_WORKFLOW', 'SUSPEND', 'END_SHIFT', 'LOGOUT'],
+    after: { 30000: 'next_task' },
+    on: { 'barcode.scanned': { target: 'no_task', signal: 'wrong' } },
+  };
+  // «Принесите товар»: на экране — что нести; первый экземпляр — обычный шаг add_item.
+  def.states.await_item.prompt = 'task.bring';
+  def.states.await_item.commands = ['ABORT', 'SUSPEND', 'NEXT_WORKFLOW'];
+  // Начальные состояния «от товара» здесь не нужны: из них нет входа.
+  for (const name of ['await_product', 'match_order', 'no_order']) delete def.states[name];
+  // Отмена до печати и прочие тупики возвращают к следующему заданию, а не к скану товара.
+  def.states.cancelled_before_print.on['barcode.scanned'] = { target: 'cancelled_before_print', signal: 'wrong' };
+  def.states.cancelled_before_print.after = { 5000: 'next_task' };
+  def.states.cancelled_before_print.commands = ['SUSPEND', 'END_SHIFT'];
+  def.messages = JSON.parse(JSON.stringify(fbsPacking.messages));
+  Object.assign(def.messages.en, { 'task.finding': 'Choosing the next order…', 'task.none': 'No orders to pack. Waiting for new ones…', 'task.bring': 'Bring the items below and scan each one' });
+  Object.assign(def.messages.ru, { 'task.finding': 'Выбираю следующий заказ…', 'task.none': 'Заказов для сборки нет. Жду новые…', 'task.bring': 'Принесите товары из списка и отсканируйте каждый' });
+  return def;
+}
+
+export const fbsByTask = byTask();
+
+// Служебная команда «Другой процесс» доступна в начале процесса «от товара».
+fbsPacking.states.await_product.commands.push('NEXT_WORKFLOW');
+
+export const WORKFLOWS = { [fbsPacking.id]: fbsPacking, [fbsByTask.id]: fbsByTask };
