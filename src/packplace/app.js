@@ -624,8 +624,12 @@ function onCommit(record, instance) {
     setTimeout(() => { if (engine.instance?.status === 'done') newInstance().then(render); }, 50);
   }
   if (record.seq % 10 === 0) coordinator.acceptHead({ workstation: cfg.workstation.id, shift: shift.id, hash: record.hash, count: record.seq, records: journal.records() }).catch(() => {});
-  render();
+  // Перерисовка — следующим кадром: фиксация шага и сигнал приходят в одной задаче,
+  // и синхронная перерисовка здесь шла раньше звука (onCommit вызывается до onSignal),
+  // а WebKit отдаёт start() звука аудиопотоку только по окончании задачи.
+  scheduleRender();
 }
+
 
 /** Озвучка инструкции шага на языке оператора (ТЗ 8.5, по настройке). */
 let lastSpoken = null;
@@ -652,7 +656,7 @@ function onSignal({ signal, reason, params: p }) {
   if (signal === 'error') { sound.play('error'); ui.reason = reason; ui.reasonParams = p; }
   if (signal === 'supervisor') { sound.repeat('supervisor'); ui.reason = reason; ui.reasonParams = p; }
   else if (signal !== 'wrong') sound.stopRepeat();
-  render();
+  scheduleRender();
 }
 
 async function onCommand(command) {
