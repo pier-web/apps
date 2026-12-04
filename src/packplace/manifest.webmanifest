@@ -2,7 +2,7 @@
   "id": "/packplace/",
   "name": "Packplace",
   "short_name": "Packplace",
-  "description": "A packing station for Wildberries and Ozon FBS orders. The packer scans the item, its marking code and the label, and Packplace checks every scan against the order: a wrong item, a reused or foreign Chestny ZNAK code or another order's label is caught before the box ships. HID POS and COM scanners, raw TSPL/ZPL label printing, a tamper-evident shift journal, recovery after a crash or power loss.",
+  "description": "A packing station for Wildberries and Ozon FBS orders: every order leaves with the right item, Chestny ZNAK marking and label. Works with packing scanners and label printers and survives crashes and power cuts.",
   "lang": "en",
   "dir": "ltr",
   "start_url": "/packplace/",
@@ -30,7 +30,7 @@
     "ru": {
       "name": "Packplace",
       "short_name": "Packplace",
-      "description": "Рабочее место упаковки FBS-заказов Wildberries и Ozon. Упаковщик сканирует товар, код маркировки и стикер, а Packplace сверяет каждый скан с заказом: не тот товар, повторный или чужой код Честного знака и стикер другого заказа отсекаются до отгрузки. Сканеры HID POS и COM, прямая печать этикеток TSPL/ZPL, журнал смены с защитой от правки, восстановление после сбоя и отключения питания."
+      "description": "Рабочее место упаковщика FBS-заказов Wildberries и Ozon: каждый заказ уходит с тем товаром, той маркировкой Честного знака и тем стикером. Работает со сканерами и принтерами этикеток, переживает сбои и отключение питания."
     }
   }
 }
