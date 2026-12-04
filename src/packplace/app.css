@@ -390,6 +390,10 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 88px; }
 
 /* ---------- Диалоги, тост ---------- */
 .dialog { border: 0; border-radius: var(--r-m); padding: 0; background: var(--paper); color: var(--ink); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25); max-inline-size: min(500px, 92vw); }
+/* Длинный диалог прокручивается внутри, а заголовок и кнопки (закрыть, сохранить) остаются на виду. */
+.dialog { max-block-size: min(90vh, 900px); overflow: auto; }
+.dialog .sheet > h2:first-child { position: sticky; inset-block-start: -24px; margin-block-start: -24px; padding-block: 24px 6px; background: var(--paper); z-index: 1; }
+.dialog .sheet > .hstack:last-child { position: sticky; inset-block-end: -24px; margin-block-end: -24px; padding-block: 12px 24px; background: var(--paper); }
 .dialog::backdrop { background: rgba(20, 24, 28, 0.4); }
 .sheet { padding: 24px; display: flex; flex-direction: column; gap: 10px; }
 .sheet h2 { margin: 0 0 6px; font-size: 20px; }
@@ -411,7 +415,8 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 88px; }
   inline-size: 352px; overflow: auto; border-radius: 16px; background: var(--paper); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.16);
 }
 .emu { display: flex; flex-direction: column; font-size: 14px; }
-.emu__head { display: flex; align-items: flex-start; gap: 12px; padding: 16px; background: #1A2026; color: #fff; }
+.emu__head { position: sticky; inset-block-start: 0; z-index: 1; display: flex; align-items: flex-start; gap: 12px; padding: 16px; background: #1A2026; color: #fff; }
+/* Шапка с крестиком стоит на месте, прокручивается только содержимое. */
 .emu__head b { font-size: 15px; }
 .emu__head .icon-btn { color: #fff; margin-inline-start: auto; }
 .emu__beam { flex: none; inline-size: 34px; block-size: 34px; border-radius: 8px; background: #2A3139; position: relative; overflow: hidden; }

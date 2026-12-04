@@ -1157,10 +1157,17 @@ async function printCalibration() {
 }
 
 // ---------- Отрисовка ----------
+/** Прокручиваемые области экранов; ключ — их класс (он у каждой области свой). */
+const SCROLLERS = ['.panel', '.tabs', '.op__main', '.login__main', '.setup', '.center'];
+
 function render() {
   const app = $('app');
   root.dataset.view = view;
   if (view === 'boot') return;
+  // Разметка пересобирается целиком; прокрутку областей запоминаем и возвращаем,
+  // иначе любое обновление (список сертификатов, событие координатора) кидало наверх.
+  const scrolled = SCROLLERS.map((sel) => [sel, document.querySelector(`#app ${sel}`)?.scrollTop || 0]);
+  const drawerScroll = $('emulator')?.scrollTop || 0;
   app.replaceChildren(
     view === 'setup' ? renderSetup()
       : view === 'login' ? renderLogin()
@@ -1171,6 +1178,8 @@ function render() {
   drawer.hidden = !(emulatorOpen && view !== 'setup' && coordinator);
   root.classList.toggle('emu-open', !drawer.hidden);
   if (!drawer.hidden) drawer.replaceChildren(renderEmulator());
+  for (const [sel, top] of scrolled) { const node = document.querySelector(`#app ${sel}`); if (node && top) node.scrollTop = top; }
+  if (!drawer.hidden && drawerScroll) drawer.scrollTop = drawerScroll;
   fitBar();
   saveUiState();
 }
@@ -2125,7 +2134,7 @@ function renderSignature() {
             ]),
             c.removable && canSign && el('button', { class: 'link', type: 'button', onclick: async (e) => {
               e.preventDefault();
-              try { if (await signer().removeContainer(c.id)) { ui.certs = null; toast(t('keys.removed')); } } catch (err) { if (err?.code !== 'E_CANCELLED') toast(reasonText(err?.code || 'sign.error')); }
+              try { if (await signer().removeContainer(c.id)) { toast(t('keys.removed')); loadCertificates(); } } catch (err) { if (err?.code !== 'E_CANCELLED') toast(reasonText(err?.code || 'sign.error')); }
               render();
             }, text: t('keys.remove') }),
             !c.valid && el('span', { class: 'cert__why', text: t(`signature.reason.${c.invalidReason || 'invalid'}`, { date: fmtDateTime(c.invalidReason === 'notYet' ? c.notBefore : c.notAfter) }) }),
@@ -2133,7 +2142,8 @@ function renderSignature() {
         ]))),
     el('div', { class: 'hstack' }, [
       el('button', { class: 'btn btn--primary', type: 'button', disabled: !(canSign && chosen?.valid) || ui.signing, onclick: () => gismtSignIn(chosen.id), text: ui.signing ? t('signature.signing') : st.state === 'none' ? t('signature.signIn') : t('signature.renew') }),
-      el('button', { class: 'btn', type: 'button', onclick: () => { ui.certs = null; render(); }, text: t('signature.refresh') }),
+      // Список не очищается на время обновления: страница не схлопывается и не прыгает.
+      el('button', { class: 'btn', type: 'button', disabled: !!ui.certsLoading, onclick: () => loadCertificates(), text: ui.certsLoading ? t('signature.loading') : t('signature.refresh') }),
       st.state !== 'none' && canSign && el('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => { await gismt.signOut(); render(); }, text: t('signature.signOut') }),
     ]),
     !canSign && el('p', { class: 'hint', text: t('signature.onlySigner') }),
@@ -2154,7 +2164,7 @@ function renderKeySources(canSign) {
   const add = async () => {
     try {
       const added = await s.addContainer();
-      ui.certs = null;
+      loadCertificates();
       toast(added.length ? t('keys.added', { name: describeCertificate(added[0]).owner }) : t('keys.addedNoCert'));
     } catch (e) { if (e?.code !== 'E_CANCELLED') toast(reasonText(e?.code || 'sign.error')); }
     render();
@@ -2265,7 +2275,9 @@ async function signDocumentNow(documentId, certId) {
 }
 
 async function loadCertificates() {
+  if (ui.certsLoading) return;
   ui.certsLoading = true;
+  render();
   try {
     let { certificates, needsPin, readers = [], pcsc = true } = await signer().certificates();
     // Токен прячет сертификаты за PIN: хост сам спросит его, страница PIN не видит.
