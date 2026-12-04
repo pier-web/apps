@@ -24,7 +24,7 @@
     организации (`/v1/orgs`) или другим администратором.
 - Ошибки: HTTP 4xx/5xx и тело `{"error": {"code": "lease.expired", "params": {...}}}`.
   Коды — те же, что бросает `coordinator.js` (`order.notFound`, `order.onlyMulti`,
-  `order.allLeased`, `product.unknown`, `lease.expired`, `item.notInOrder`,
+  `order.allLeased`, `order.urgentFirst`, `product.unknown`, `lease.expired`, `item.notInOrder`,
   `item.alreadyComplete`, `kiz.used`, `kiz.duplicateInOrder`, `kiz.wrongGtin`,
   `kiz.notInCirculation`, `kiz.foreignOwner`, `kiz.checkUnavailable`, `kiz.pending`,
   `kiz.notExpected`, `order.cancelled`, `order.incomplete`, `supply.*`,
@@ -73,8 +73,15 @@
 ```ts
 LeaseResult = { orderId, leaseId, expiresAt, stickerCode, labelVersion, needsKiz, complete, multi, order: OrderView }
 OrderView   = { id, marketplace, externalId, shipBy, status, stickerCode, labelVersion, stickerPrinted,
-                items: [{barcode, qty, done, product: Product}], units: [{barcode, kizId, kiz, check}], multi }
+                urgent?, items: [{barcode, qty, done, product: Product}], units: [{barcode, kizId, kiz, check}], multi }
+// urgent: true — заказ свободен (status new, не в аренде), у него есть shipBy и он не позже now + org.settings.urgentHours (по умолчанию 4 ч; просроченный — тоже срочный)
 Product     = { barcode, gtin, name, nameEn?, color?, size?, marked, sku?, photo? }   // photo — URL с сервера координатора (кеш картинки карточки)
+// Срочные заказы. Отдельного списка нет: клиент видит их в /v1/state (`orders` + `org.settings`) по тому же правилу; `urgent` приходит в OrderView из GET /v1/orders/{orderId}.
+// urgentPolicy = 'warn' (по умолчанию): сервер ведёт себя как раньше, клиенты только показывают срочность.
+// urgentPolicy = 'block': POST /v1/leases/match («от товара») отвечает 409 `order.urgentFirst`
+//   {count, items} (count — срочных заказов, items — до 3 названий их товаров через запятую, нет карточки — штрихкод),
+//   если выбранный заказ не среди срочных. Срочные учитывают accepts места (single — только заказы из одной единицы).
+//   Режим «от задания» и так идёт строго по shipBy.
 Sticker     = { externalId, format: 'zpl'|'png'|'svg'|'pdf'|'model', data?, model?, code, version }
 ```
 
@@ -197,7 +204,7 @@ ReturnView = { returnId, orderId, externalId, marketplace, status, items: [{barc
 | --- | --- | --- | --- |
 | POST | `/v1/tokens` (админ) | `{role: 'admin'\|'supervisor'\|'auditor'\|'signer', name}` | `{token, userId, role}` — токен показывается один раз |
 | GET | `/v1/orgs/me` (админ) | — | организация, `signingKey` |
-| PATCH | `/v1/orgs/me` (админ) | `{name?, inn?, lang?, languages?, deferKizCheck?}` | организация |
+| PATCH | `/v1/orgs/me` (админ) | `{name?, inn?, lang?, languages?, deferKizCheck?, urgentHours?, urgentPolicy?}` | организация; `urgentHours` — число 0…720 (0 или не задано — 4 ч), `urgentPolicy` — `warn` (по умолчанию) или `block`, иное — `request.invalid` |
 | PUT | `/v1/license` (админ) | `{license, signature}` | `{ok}` — подпись проверяется ключом издателя (`PACKPLACE_LICENSE_PUBKEY`), `orgId` должен совпасть: иначе `license.invalid` |
 | POST | `/v1/license/deactivate` | `{}` | `{ok}` — место освобождает лицензию (конец смены, замена ПК) |
 | PUT | `/v1/integrations/gismt` (админ) | `{enabled, sandbox}` | `{ok}` — включает ГИС МТ; токен приходит только через `sign-in` |

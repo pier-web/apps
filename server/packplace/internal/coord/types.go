@@ -68,6 +68,12 @@ func (s *NStr) UnmarshalJSON(b []byte) error {
 type Settings struct {
 	DeferKizCheck bool     `json:"deferKizCheck"`
 	Languages     []string `json:"languages"`
+	// UrgentHours — за сколько часов до срока отгрузки заказ считается срочным;
+	// 0 (не задано) — UrgentHoursDefault. UrgentPolicy: "warn" (по умолчанию —
+	// клиенты только показывают) или "block" (в режиме «от товара» несрочный
+	// товар не берётся, пока есть срочные заказы).
+	UrgentHours  float64 `json:"urgentHours,omitempty"`
+	UrgentPolicy string  `json:"urgentPolicy,omitempty"`
 }
 
 type Org struct {
@@ -277,6 +283,8 @@ type OrderView struct {
 	Items          []ItemView `json:"items"`
 	Units          []UnitView `json:"units"`
 	Multi          bool       `json:"multi"`
+	// Urgent — заказ свободен и срок отгрузки ближе порога (см. urgentLimit).
+	Urgent bool `json:"urgent,omitempty"`
 }
 
 type LeaseResult struct {

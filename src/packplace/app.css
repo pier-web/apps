@@ -499,3 +499,11 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 88px; }
 .keyways { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; max-inline-size: 860px; margin-block-end: 8px; }
 .keyway { padding: 14px 16px; border-radius: var(--r-m); background: var(--paper); display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .keyway p { margin: 0; font-size: 14px; color: var(--ink-2); }
+
+/* Срочные заказы на экране упаковщика: жёлтая полоса под рельсом; просроченный — красная. */
+.urgent { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; margin: 12px clamp(22px, 3vw, 44px) 0; padding: 10px 16px; border-radius: var(--r-m); background: color-mix(in srgb, var(--signal) 28%, var(--paper)); font-size: 17px; }
+.urgent b { font-weight: 750; }
+.urgent--late { background: color-mix(in srgb, var(--reject) 16%, var(--paper)); }
+.urgent__more { color: var(--ink-2); font-size: 15px; }
+.late { color: var(--reject); font-weight: 650; }
+.soon { color: var(--kraft-ink); font-weight: 650; }

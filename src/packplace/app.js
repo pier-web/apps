@@ -11,7 +11,7 @@ import { createEngine, lastSnapshot } from './engine.js';
 import { validateDefinition } from './validate.js';
 import { openJournal, verifyChain } from './journal.js';
 import { memoryStore, pierStore, idbStore } from './store.js';
-import { openCoordinator } from './coordinator.js';
+import { openCoordinator, urgentOrders, URGENT_HOURS } from './coordinator.js';
 import { openRemoteCoordinator, httpTransport } from './remote.js';
 import { registry, labelPreparer } from './marketplace.js';
 import { WORKFLOWS as FBS_WORKFLOWS } from './workflows.js';
@@ -1499,6 +1499,7 @@ function renderOperator() {
       can('console') && el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => { view = 'console'; render(); }, text: t('nav.console') }),
     ]),
     rail,
+    urgentStrip(inst),
     el('main', { class: 'op__main' }, [
       el('section', { class: 'task' }, [
         el('span', { class: 'task__icon' }, icon(deviceProblem && type !== 'error' ? deviceProblem : ui.flash === 'done' ? 'done' : needsSupervisor ? 'supervisor' : state.icon || 'product', 56)),
@@ -1603,9 +1604,37 @@ function withLead(content, lead) {
 }
 
 /** Сколько ждёт внимания на вкладке — чтобы старший видел, куда идти, не открывая всё подряд. */
+/** «через 1 ч 20 мин» / «просрочено на 25 мин» до срока отгрузки. */
+function shipLeft(shipBy) {
+  const ms = Date.parse(shipBy) - Date.now();
+  const abs = Math.abs(ms);
+  const h = Math.floor(abs / 3600000);
+  const m = Math.floor((abs % 3600000) / 60000);
+  return t(ms >= 0 ? 'urgent.in' : 'urgent.overdue', { h, m });
+}
+
+/**
+ * Срочные заказы на экране упаковщика (режим «от товара»): что взять первым, пока
+ * перед ним коробка другого товара. В режиме «от задания» не нужна — там система
+ * и так выдаёт заказы по сроку.
+ */
+function urgentStrip(inst) {
+  if (engine?.definition?.id !== 'fbs-packing') return null;
+  const urgent = urgentOrders(coordinator.state).filter((o) => o.id !== inst?.ctx?.orderId);
+  if (!urgent.length) return null;
+  const first = urgent[0];
+  const names = [...new Set(first.items.map((it) => productName(coordinator.state.products[it.barcode] || { barcode: it.barcode })))].join(', ');
+  const overdue = Date.parse(first.shipBy) < Date.now();
+  return el('div', { class: `urgent${overdue ? ' urgent--late' : ''}`, role: 'status' }, [
+    el('b', { text: t('urgent.title') }),
+    el('span', { text: `${names} — ${shipLeft(first.shipBy)}` }),
+    urgent.length > 1 && el('span', { class: 'urgent__more', text: t('urgent.more', { n: urgent.length - 1 }) }),
+  ]);
+}
+
 function badgeFor(tab) {
   const s = coordinator.state;
-  const n = tab === 'orders' ? Object.values(s.orders).filter((o) => o.status === 'review').length + (s.conflicts?.length || 0)
+  const n = tab === 'orders' ? Object.values(s.orders).filter((o) => o.status === 'review').length + (s.conflicts?.length || 0) + urgentOrders(s).length
     : tab === 'returns' ? Object.values(s.returns || {}).filter((r) => r.status === 'quarantine').length
       : tab === 'marking' ? Object.values(s.marking || {}).filter((m) => m.status === 'quarantine' && !m.decision).length
         : tab === 'signature' ? Object.values(s.documents || {}).filter((d) => d.status === 'draft').length
@@ -1623,6 +1652,22 @@ function table(headers, rows, empty) {
 }
 
 function statusTag(status) { return el('span', { class: `status status--${status}`, text: t(`status.${status}`) }); }
+
+/** Срочные для старшего: срок близко или прошёл, а заказ никто не взял. */
+function renderUrgent(s) {
+  const urgent = urgentOrders(s);
+  if (!urgent.length) return [];
+  const hours = Number(s.org?.settings?.urgentHours) || URGENT_HOURS;
+  return [
+    el('h3', { text: t('urgent.consoleTitle', { n: urgent.length }) }),
+    el('p', { class: 'hint', text: t(s.org?.settings?.urgentPolicy === 'block' ? 'urgent.consoleBlock' : 'urgent.consoleWarn', { hours }) }),
+    table([t('orders.col.order'), t('orders.col.items'), t('orders.col.shipBy')], urgent.map((o) => [
+      el('span', {}, [el('span', { class: `mp mp--${o.marketplace}`, text: mpLabel(o.marketplace) }), ' ', o.externalId]),
+      o.items.map((it) => `${productName(s.products[it.barcode] || { barcode: it.barcode })} ×${it.qty}`).join(', '),
+      el('span', { class: Date.parse(o.shipBy) < Date.now() ? 'late' : 'soon', text: `${fmtDateTime(Date.parse(o.shipBy))} · ${shipLeft(o.shipBy)}` }),
+    ]), ''),
+  ];
+}
 
 function renderOrders() {
   const s = coordinator.state;
@@ -1646,6 +1691,7 @@ function renderOrders() {
         el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { await coordinator.resolveConflict(i); render(); }, text: t('orders.ack') }),
       ]), ''),
     ] : []),
+    ...renderUrgent(s),
     el('h3', { text: t('orders.all') }),
     table([t('orders.col.order'), t('orders.col.items'), t('orders.col.shipBy'), t('orders.col.status'), t('orders.col.lease')], orders.map((o) => [
       el('span', {}, [el('span', { class: `mp mp--${o.marketplace}`, text: mpLabel(o.marketplace) }), ' ', o.externalId]),
@@ -2382,6 +2428,8 @@ function renderSettings() {
       field(t('settings.orgLang'), el('select', { onchange: async (e) => { org.lang = e.target.value; await saveConfig(); } }, LANGS.map((v) => el('option', { value: v, lang: v, selected: org.lang === v, text: langName(v) })))),
       field(t('settings.idle'), el('input', { type: 'number', min: 1, max: 120, value: org.settings.idleMinutes, onchange: async (e) => { org.settings.idleMinutes = Number(e.target.value) || 10; await saveConfig(); } })),
       el('label', { class: 'check' }, [el('input', { type: 'checkbox', checked: !!org.settings.voice, onchange: async (e) => { org.settings.voice = e.target.checked; await saveConfig(); } }), el('span', { text: t('settings.voice') })]),
+      field(t('settings.urgentHours'), el('input', { type: 'number', min: 1, max: 72, value: org.settings.urgentHours || URGENT_HOURS, onchange: async (e) => { org.settings.urgentHours = Number(e.target.value) || URGENT_HOURS; await saveConfig(); await coordinator.update((s) => { s.org.settings.urgentHours = org.settings.urgentHours; }); render(); } }), t('settings.urgentHoursHint')),
+      field(t('settings.urgentPolicy'), el('select', { onchange: async (e) => { org.settings.urgentPolicy = e.target.value; await saveConfig(); await coordinator.update((s) => { s.org.settings.urgentPolicy = e.target.value; }); } }, ['warn', 'block'].map((v) => el('option', { value: v, selected: (org.settings.urgentPolicy || 'warn') === v, text: t(`settings.urgentPolicy.${v}`) })))),
       field(t('settings.scanWindow'), el('input', { type: 'number', min: 50, max: 2000, step: 50, value: org.settings.scanWindowMs, onchange: async (e) => { org.settings.scanWindowMs = Number(e.target.value) || 300; await saveConfig(); } })),
       el('p', { class: 'muted', text: t('settings.orgId', { id: org.id }) }),
     ]),
@@ -2455,7 +2503,9 @@ function renderEmulator() {
   const usedCis = new Set(Object.values(s.marking).filter((m) => m.status !== 'quarantine').map((m) => m.cis));
   const freeKiz = (p) => kiz.filter((k) => k.product === p.barcode && k.status === 'ok' && !usedCis.has(cisOf(k.code)));
   const productLabel = (p) => `${productName(p)}, ${productColor(p)}`;
-  const openProducts = DEMO_PRODUCTS.filter((p) => Object.values(s.orders).some((o) => o.status === 'new' && o.items.some((it) => it.barcode === p.barcode)));
+  // Первым — товар заказа с ближайшим сроком отгрузки: эмулятор показывает правильный порядок.
+  const soonest = (p) => Math.min(...Object.values(s.orders).filter((o) => o.status === 'new' && o.items.some((it) => it.barcode === p.barcode)).map((o) => Date.parse(o.shipBy || '9999')));
+  const openProducts = DEMO_PRODUCTS.filter((p) => Object.values(s.orders).some((o) => o.status === 'new' && o.items.some((it) => it.barcode === p.barcode))).sort((a, b) => soonest(a) - soonest(b));
   const tokenChip = (label, make, cls) => {
     const b = el('button', { class: `chip ${cls}`, type: 'button', text: label });
     make().then((code) => { b.title = code; b.onclick = () => scan(code); });

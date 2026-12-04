@@ -49,7 +49,8 @@ function orderSeed(now) {
   return [
     { mp: 'wb', externalId: '4419237301', createdAt: ago(240), shipBy: h(3), items: [{ barcode: P[1].barcode, qty: 1 }] },
     { mp: 'wb', externalId: '4419237302', createdAt: ago(200), shipBy: h(3), items: [{ barcode: P[1].barcode, qty: 1 }] },
-    { mp: 'wb', externalId: '4419237303', createdAt: ago(190), shipBy: h(5), items: [{ barcode: P[4].barcode, qty: 1 }] },
+    // Кружка, у которой горит срок: пока упаковщик разбирает футболки, её никто не берёт.
+    { mp: 'wb', externalId: '4419237303', createdAt: ago(1500), shipBy: h(1.3), items: [{ barcode: P[4].barcode, qty: 1 }] },
     { mp: 'wb', externalId: '4419237304', createdAt: ago(180), shipBy: h(5), items: [{ barcode: P[5].barcode, qty: 1 }] },
     { mp: 'wb', externalId: '4419237305', createdAt: ago(170), shipBy: h(6), items: [{ barcode: P[6].barcode, qty: 1 }] },
     { mp: 'wb', externalId: '4419237306', createdAt: ago(160), shipBy: h(6), items: [{ barcode: P[2].barcode, qty: 1 }] },

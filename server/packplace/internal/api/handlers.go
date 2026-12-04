@@ -70,9 +70,20 @@ func (s *Server) patchOrg(w http.ResponseWriter, r *http.Request, p *Principal) 
 		Lang          *string
 		Languages     []string
 		DeferKizCheck *bool
+		UrgentHours   *float64
+		UrgentPolicy  *string
 	}
 	if err := decode(r, &b, 1<<16); err != nil {
 		writeErr(w, r, err)
+		return
+	}
+	// Проверка до записи: порог — число часов (0 = по умолчанию), политика — из двух значений.
+	if b.UrgentHours != nil && (*b.UrgentHours < 0 || *b.UrgentHours > 24*30) {
+		writeErr(w, r, bad("urgentHours"))
+		return
+	}
+	if b.UrgentPolicy != nil && *b.UrgentPolicy != "warn" && *b.UrgentPolicy != "block" {
+		writeErr(w, r, bad("urgentPolicy"))
 		return
 	}
 	o, err := s.c.UpdateSettings(r.Context(), p.Org, func(o *coord.Org) {
@@ -90,6 +101,12 @@ func (s *Server) patchOrg(w http.ResponseWriter, r *http.Request, p *Principal) 
 		}
 		if b.DeferKizCheck != nil {
 			o.Settings.DeferKizCheck = *b.DeferKizCheck
+		}
+		if b.UrgentHours != nil {
+			o.Settings.UrgentHours = *b.UrgentHours
+		}
+		if b.UrgentPolicy != nil {
+			o.Settings.UrgentPolicy = *b.UrgentPolicy
 		}
 	})
 	if err != nil {

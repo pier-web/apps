@@ -610,3 +610,30 @@ func TestSSEWithLastEventIDAndPolling(t *testing.T) {
 }
 
 func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+func TestOrgUrgentSettings(t *testing.T) {
+	eachEnv(t, false, func(t *testing.T, e *env) {
+		a := e.newTenant("Acme", "WS1")
+		o := e.must("PATCH", "/v1/orgs/me", a.admin, map[string]any{"urgentHours": 6, "urgentPolicy": "block"})
+		s := o["settings"].(map[string]any)
+		if s["urgentHours"] != float64(6) || s["urgentPolicy"] != "block" {
+			t.Fatal(s)
+		}
+		// Частичное обновление не сбрасывает остальное, настройка переживает чтение.
+		e.must("PATCH", "/v1/orgs/me", a.admin, map[string]any{"deferKizCheck": true})
+		s = e.must("GET", "/v1/orgs/me", a.admin, nil)["settings"].(map[string]any)
+		if s["urgentHours"] != float64(6) || s["urgentPolicy"] != "block" || s["deferKizCheck"] != true {
+			t.Fatal(s)
+		}
+		for _, bad := range []map[string]any{{"urgentPolicy": "strict"}, {"urgentHours": -1}, {"urgentHours": 100000}} {
+			if r := e.do("PATCH", "/v1/orgs/me", a.admin, bad); r.status != 422 || r.errCode(t) != "request.invalid" {
+				t.Fatalf("%v → %d %s", bad, r.status, r.body)
+			}
+		}
+		// Невалидное тело ничего не записало.
+		s = e.must("GET", "/v1/orgs/me", a.admin, nil)["settings"].(map[string]any)
+		if s["urgentPolicy"] != "block" {
+			t.Fatal(s)
+		}
+	})
+}

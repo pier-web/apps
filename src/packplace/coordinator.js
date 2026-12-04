@@ -57,6 +57,21 @@ function remainingUnits(order) {
 }
 
 /** Заказ в виде для рабочего места (OrderView из API.md). Чистая функция: её же строит клиент облачного координатора из снимка. */
+/**
+ * Срочные заказы: свободные (не взяты в сборку), срок отгрузки ближе порога
+ * или уже прошёл. В режиме «от товара» порядок между товарами задаёт то, что
+ * лежит перед упаковщиком, — без этого заказ с кружкой мог ждать, пока не
+ * кончится коробка футболок. Порог — org.settings.urgentHours (4 ч).
+ */
+export const URGENT_HOURS = 4;
+export function urgentOrders(s, now = Date.now()) {
+  const hours = Number(s.org?.settings?.urgentHours) || URGENT_HOURS;
+  const limit = now + hours * 3600 * 1000;
+  return Object.values(s.orders)
+    .filter((ord) => ord.status === 'new' && !ord.lease && ord.shipBy && Date.parse(ord.shipBy) <= limit)
+    .sort((a, b) => Date.parse(a.shipBy) - Date.parse(b.shipBy));
+}
+
 export function orderViewOf(s, order) {
   const left = remainingUnits(order);
   return {
@@ -192,6 +207,16 @@ export async function openCoordinator(o) {
       || ((totalUnits(a) === 1 ? 0 : 1) - (totalUnits(b) === 1 ? 0 : 1))
       || ((a.warehouse === warehouse ? 0 : 1) - (b.warehouse === warehouse ? 0 : 1))
       || (Date.parse(a.createdAt) - Date.parse(b.createdAt)));
+    // Строгий порядок по срокам (urgentPolicy: 'block'): пока есть срочные заказы
+    // по другим товарам, несрочный товар не берётся — упаковщику говорят, что нести.
+    if (barcode != null && s.org?.settings?.urgentPolicy === 'block') {
+      const urgent = urgentOrders(s, now()).filter((ord) => accepts !== 'single' || totalUnits(ord) === 1);
+      const mine = new Set(urgent.map((ord) => ord.id));
+      if (urgent.length && !mine.has(allowed[0].id)) {
+        const names = [...new Set(urgent.flatMap((ord) => ord.items.map((it) => it.barcode)))].slice(0, 3).map((b) => productOf(s, b)?.name || b);
+        return { error: 'order.urgentFirst', params: { count: urgent.length, items: names.join(', ') } };
+      }
+    }
     return { order: allowed[0] };
   }
 

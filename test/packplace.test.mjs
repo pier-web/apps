@@ -672,7 +672,8 @@ test('remote: order cancelled while the station was offline — conflict for the
 test('lease next («from the task» mode) and batch leases live longer than ordinary ones', async () => {
   const rig = await makeRig();
   const r = await rig.coordinator.leaseNext({ workstation: 'WS1', instanceId: 'I1' });
-  assert.equal(r.orderId, 'wb:4419237301');
+  // Первым — заказ с ближайшим сроком отгрузки (кружка в демо-данных), а не первый попавшийся.
+  assert.equal(r.orderId, 'wb:4419237303');
   assert.equal(r.order.units.length, 0);
   const { leases } = await rig.coordinator.leaseBatch({ workstation: 'WS1', count: 2 });
   assert.equal(leases.length, 2);
@@ -711,11 +712,11 @@ test('«from the task» mode: the station chooses the order and says what to bri
   const rig = await makeRig({ definition: fbsByTask });
   await rig.start();
   assert.equal(rig.state, 'await_item');
-  assert.equal(rig.ctx.orderId, 'wb:4419237301');
-  await rig.scan(P(4).barcode);
-  assert.equal(rig.lastSignal().reason, 'item.notInOrder');
+  // Система выбирает заказ по сроку отгрузки: первой идёт кружка, у которой он горит.
+  assert.equal(rig.ctx.orderId, 'wb:4419237303');
   await rig.scan(P(1).barcode);
-  await rig.scan(kizFor(1));
+  assert.equal(rig.lastSignal().reason, 'item.notInOrder');
+  await rig.scan(P(4).barcode);
   await rig.scan(rig.stickerOf(rig.ctx.orderId));
   assert.equal(rig.engine.instance.status, 'done');
 });
@@ -1063,4 +1064,33 @@ test('yandex market adapter: business orders, CIS through boxes, READY_TO_SHIP, 
   current = order({ status: 'CANCELLED', substatus: 'USER_CHANGED_MIND' });
   assert.deepEqual(await ym.orderStatuses([{ externalId: '51834120' }]), [{ externalId: '51834120', cancelled: true, status: 'USER_CHANGED_MIND' }]);
   assert.deepEqual(await ym.perform('mp.closeSupply', {}, { order: assembled }), { note: 'ym.supplyByAct' });
+});
+
+// ---------- Срочные заказы ----------
+
+test('urgent orders: ship-by within the threshold or overdue; «block» sends the packer to them first, «warn» does not refuse', async () => {
+  const { urgentOrders } = await import('../src/packplace/coordinator.js');
+  const rig = await makeRig();
+  const now = rig.clock.now();
+  const urgent = urgentOrders(rig.coordinator.state, now);
+  // В демо-данных кружка уходит через 1 ч 18 мин, футболка — через 3 ч, заказ Ozon — через 4 ч: все ближе 4 ч.
+  assert.equal(urgent[0].id, 'wb:4419237303');
+  assert.ok(urgent.every((o) => Date.parse(o.shipBy) <= now + 4 * 3600 * 1000));
+  // Порог из настроек: 2 ч — срочна только кружка.
+  await rig.coordinator.update((s) => { s.org.settings.urgentHours = 2; });
+  assert.deepEqual(urgentOrders(rig.coordinator.state, now).map((o) => o.id), ['wb:4419237303']);
+  // «Предупреждать» (по умолчанию): футболку взять можно.
+  const ok = await rig.coordinator.matchAndLease({ barcode: P(6).barcode, workstation: 'WS1', instanceId: 'W1' });
+  assert.ok(ok.orderId);
+  // «Не принимать»: пока кружка не собрана, кроссовки не берутся, а сама кружка — берётся.
+  await rig.coordinator.update((s) => { s.org.settings.urgentPolicy = 'block'; });
+  await assert.rejects(rig.coordinator.matchAndLease({ barcode: P(5).barcode, workstation: 'WS1', instanceId: 'B1' }), (e) => e.code === 'order.urgentFirst' && /Кружка/.test(e.params.items) && e.params.count === 1);
+  const mug = await rig.coordinator.matchAndLease({ barcode: P(4).barcode, workstation: 'WS1', instanceId: 'B2' });
+  assert.equal(mug.orderId, 'wb:4419237303');
+  // Взятый в сборку срочный заказ больше не держит остальных.
+  const next = await rig.coordinator.matchAndLease({ barcode: P(5).barcode, workstation: 'WS1', instanceId: 'B3' });
+  assert.ok(next.orderId);
+  // Просроченный — тоже срочный.
+  rig.clock.advance(10 * 3600 * 1000);
+  assert.ok(urgentOrders(rig.coordinator.state, rig.clock.now()).length > 0);
 });

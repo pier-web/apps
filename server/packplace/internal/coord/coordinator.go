@@ -220,6 +220,15 @@ func (c *Coordinator) orderView(tx Tx, o *Order) (OrderView, error) {
 		StickerPrinted: o.StickerPrinted, Multi: totalUnits(o) > 1,
 		Items: []ItemView{}, Units: []UnitView{},
 	}
+	if isUrgentCandidate(o) {
+		org, err := tx.Org()
+		if err != nil {
+			return v, err
+		}
+		if ms, ok := parseMs(string(o.ShipBy)); ok && ms <= c.urgentLimit(org) {
+			v.Urgent = true
+		}
+	}
 	if o.Sticker != nil {
 		v.StickerCode = NStr(o.Sticker.Code)
 		v.LabelVersion = o.Sticker.Version
@@ -404,6 +413,51 @@ func cmpTime(a, b string) int {
 	return 0
 }
 
+// UrgentHoursDefault — порог срочности, если организация не задала urgentHours.
+const UrgentHoursDefault = 4
+
+// isUrgentCandidate — срочным может быть только свободный новый заказ со сроком:
+// уже взятый в сборку никому не помешает, а без срока отгрузки спешить некуда.
+func isUrgentCandidate(o *Order) bool {
+	return o.Status == "new" && o.Lease == "" && o.ShipBy != ""
+}
+
+// urgentLimit — момент (мс), раньше которого срок отгрузки делает заказ срочным.
+// Просроченные заказы тоже попадают: сравнение «не позже», без нижней границы.
+func (c *Coordinator) urgentLimit(org *Org) int64 {
+	h := org.Settings.UrgentHours
+	if h <= 0 {
+		h = UrgentHoursDefault
+	}
+	return c.Now() + int64(h*3600*1000)
+}
+
+// urgentOrders — срочные заказы по возрастанию срока отгрузки. В режиме «от
+// товара» порядок между товарами задаёт то, что лежит перед упаковщиком, —
+// без этого заказ с кружкой мог ждать, пока не кончится коробка футболок.
+func (c *Coordinator) urgentOrders(tx Tx) ([]*Order, error) {
+	org, err := tx.Org()
+	if err != nil {
+		return nil, err
+	}
+	news, err := tx.OrdersByStatus("new")
+	if err != nil {
+		return nil, err
+	}
+	limit := c.urgentLimit(org)
+	var out []*Order
+	for _, o := range news {
+		if !isUrgentCandidate(o) {
+			continue
+		}
+		if ms, ok := parseMs(string(o.ShipBy)); ok && ms <= limit {
+			out = append(out, o)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return cmpTime(string(out[i].ShipBy), string(out[j].ShipBy)) < 0 })
+	return out, nil
+}
+
 type pickQuery struct {
 	Barcode   string // пусто — режим «от задания»
 	Accepts   string
@@ -486,6 +540,56 @@ func (c *Coordinator) pickOrder(tx Tx, q pickQuery) (*Order, *CodeError, error) 
 		}
 		return cmpTime(a.CreatedAt, b.CreatedAt) < 0
 	})
+	// Строгий порядок по срокам (urgentPolicy: "block"): пока есть срочные заказы,
+	// товар, которого среди них нет, не берётся — упаковщику говорят, что нести.
+	// Срочные фильтруются по accepts так же, как кандидаты: место «только одиночные»
+	// не должно упираться в многопозиционный срочный заказ, который оно не возьмёт.
+	if q.Barcode != "" {
+		org, err := tx.Org()
+		if err != nil {
+			return nil, nil, err
+		}
+		if org.Settings.UrgentPolicy == "block" {
+			all, err := c.urgentOrders(tx)
+			if err != nil {
+				return nil, nil, err
+			}
+			var urgent []*Order
+			mine := map[string]bool{}
+			for _, o := range all {
+				if q.Accepts != "single" || totalUnits(o) == 1 {
+					urgent = append(urgent, o)
+					mine[o.ID] = true
+				}
+			}
+			if len(urgent) > 0 && !mine[allowed[0].ID] {
+				var names []string
+				seen := map[string]bool{}
+			collect:
+				for _, o := range urgent {
+					for _, it := range o.Items {
+						if seen[it.Barcode] {
+							continue
+						}
+						seen[it.Barcode] = true
+						name := it.Barcode
+						p, err := tx.Product(it.Barcode)
+						if err != nil {
+							return nil, nil, err
+						}
+						if n, ok := p["name"].(string); ok && n != "" {
+							name = n
+						}
+						names = append(names, name)
+						if len(names) == 3 {
+							break collect
+						}
+					}
+				}
+				return nil, Err("order.urgentFirst", "count", len(urgent), "items", strings.Join(names, ", ")), nil
+			}
+		}
+	}
 	return allowed[0], nil, nil
 }
 
