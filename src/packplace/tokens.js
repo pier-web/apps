@@ -29,6 +29,18 @@ export const COMMANDS = {
 };
 const BY_CODE = Object.fromEntries(Object.entries(COMMANDS).map(([name, c]) => [c.code, name]));
 
+/**
+ * Команды модулей (производство, возвраты…) регистрирует сам модуль: ядро и
+ * этот файл о них не знают. Код — три латинские буквы, уникальный.
+ */
+export function registerCommands(extra) {
+  for (const [name, c] of Object.entries(extra)) {
+    if (BY_CODE[c.code] && BY_CODE[c.code] !== name) throw new Error(`command code ${c.code} is taken by ${BY_CODE[c.code]}`);
+    COMMANDS[name] = c;
+    BY_CODE[c.code] = name;
+  }
+}
+
 export function base32(bytes) {
   let bits = 0;
   let value = 0;

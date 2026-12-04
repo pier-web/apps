@@ -14,7 +14,10 @@ import { memoryStore, pierStore, idbStore } from './store.js';
 import { openCoordinator } from './coordinator.js';
 import { openRemoteCoordinator, httpTransport } from './remote.js';
 import { registry, labelPreparer } from './marketplace.js';
-import { WORKFLOWS } from './workflows.js';
+import { WORKFLOWS as FBS_WORKFLOWS } from './workflows.js';
+import * as productionModule from './production.js';
+import { serialScale, emulatedScale } from './scale.js';
+const WORKFLOWS = { ...FBS_WORKFLOWS, [productionModule.productionPacking.id]: productionModule.productionPacking };
 import { openDefinitions } from './definitions.js';
 import { verifyLicense, licenseState, canOpenShift } from './license.js';
 import { makeEvent, toBase64 } from './events.js';
@@ -27,7 +30,7 @@ import { hidPosScanner, serialScanner, keyboardScanner, emulatedScanner } from '
 import { systemQueuePrinter, networkPrinter, emulatedPrinter, toMono, mmToDots, calibrationLabel, compileLabel, DEFAULT_PRINTER } from './printer.js';
 import { svg as code128, modules as code128Modules } from './code128.js';
 import { displayMarking } from './gs1.js';
-import { demoMarketplace, demoKizChecker, demoKiz, demoDocumentSender, DEMO_PRODUCTS } from './demo.js';
+import { demoMarketplace, demoKizChecker, demoKiz, demoDocumentSender, makeKiz, DEMO_PRODUCTS } from './demo.js';
 import { pierHttp } from './http.js';
 import { wildberries } from './wildberries.js';
 import { ozon } from './ozon.js';
@@ -47,14 +50,24 @@ const wantsRu = (navigator.language || '').toLowerCase().startsWith('ru');
 const deviceLang = ['en', 'ru', 'pseudo'].includes(params.get('lang')) ? params.get('lang') : (localStorage.getItem('packplace.lang') || (wantsRu ? 'ru' : 'en'));
 const catalogs = { ...STRINGS, pseudo: pseudoCatalog(STRINGS.en) };
 let t = createTranslator(catalogs, [deviceLang]);
-let tp = (key) => key;
+let promptLang = [deviceLang];
+const tpCache = new Map();
+/**
+ * Подсказки процесса — из пакета той версии процесса, что сейчас идёт (ТЗ 8.5):
+ * у каждого процесса свои переводы.
+ */
+function tp(key) {
+  const def = engine?.definition || WORKFLOWS['fbs-packing'];
+  const id = `${def.id}@${def.version}`;
+  if (!tpCache.has(id)) tpCache.set(id, createTranslator({ ...def.messages, pseudo: pseudoCatalog(def.messages.en) }, promptLang));
+  return tpCache.get(id)(key);
+}
 
 function setLanguage(lang) {
   const org = cfg?.org?.lang || 'en';
   t = createTranslator(catalogs, [lang, org]);
-  const def = WORKFLOWS['fbs-packing'];
-  const msgs = { ...def.messages, pseudo: pseudoCatalog(def.messages.en) };
-  tp = createTranslator(msgs, [lang, org]);
+  promptLang = [lang, org];
+  tpCache.clear();
   root.lang = lang === 'pseudo' ? 'en' : lang;
   document.title = t('app.title');
 }
@@ -95,6 +108,7 @@ const ICONS = {
   flask: ['M9 3h6', 'M10 3v6l-5 9a1.5 1.5 0 0 0 1.3 2.2h11.4A1.5 1.5 0 0 0 19 18l-5-9V3', 'M7.5 14h9'],
   close: ['M6 6l12 12', 'M18 6L6 18'],
   box: ['M3 7l9-4 9 4-9 4z', 'M3 7v10l9 4 9-4V7', 'M12 11v10'],
+  scale: ['M4 20h16', 'M6 20l2-9h8l2 9', 'M12 11V6', 'M8 6h8', 'M10.5 15.5h3'],
 };
 function icon(name, size = 20) {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -228,12 +242,17 @@ async function boot() {
     coordinator.setDocumentSender(buildDocumentSender());
   }
   marking = await openMarking(store);
+  production = await productionModule.openProduction(store);
+  if (cfg.demo && !Object.keys(production.state.products).length) await seedProduction();
   coordinator.subscribe(onCoordinatorEvent);
 
   await loadLicense();
   await connectDevices();
+  // Первый запуск (заказов ещё нет) и демо: сначала забрать заказы — процесс «от задания» стартует с ними.
+  if (!isRemote() && (cfg.demo || !Object.keys(coordinator.state.orders).length)) { try { await coordinator.sync(); } catch { /* Degraded */ } }
   await openShift();
-  await startEngine();
+  // ?workflow=<id> в демо — сразу нужный процесс (скриншоты, smoke-проверка).
+  await startEngine(DEMO && WORKFLOWS[params.get('workflow')] ? params.get('workflow') : null);
   startTimers();
   setupPier();
   view = 'login';
@@ -364,11 +383,12 @@ async function openShift() {
     await store.put('shift', shift);
   }
   journal = await openJournal(store, `journal/${shift.id}`);
-  ui.done = journal.records().filter((r) => r.kind !== 'session' && r.to === 'completed' && r.from !== 'completed').length;
+  ui.done = journal.records().filter((r) => r.kind !== 'session' && ['completed', 'done'].includes(r.to) && r.from !== r.to && !['rejected', 'aborted'].includes(r.to)).length;
   ui.rejected = journal.records().filter((r) => r.kind === 'rejected').length;
 }
 
 let definitions = null;
+let production = null;
 let license = null;          // проверенная лицензия или null
 
 async function loadLicense() {
@@ -400,10 +420,15 @@ function licenseNow() {
 const shiftStarted = () => journal.records().some((r) => r.kind === 'session' && r.action === 'login' && cfg.users.find((u) => u.id === r.user)?.role === 'operator');
 
 /** Процессы этого места (ТЗ 5.3): по умолчанию «от товара» и «от задания». */
-const stationWorkflows = () => (cfg.workstation.workflows?.length ? cfg.workstation.workflows : ['fbs-packing', 'fbs-by-task', 'returns']).filter((id) => definitions.get(id));
+const stationWorkflows = () => (cfg.workstation.workflows?.length ? cfg.workstation.workflows : ['fbs-packing', 'fbs-by-task', 'returns', 'production-packing']).filter((id) => definitions.get(id));
+
+/** Реестр модуля, которому принадлежит процесс: ядро одно, модули — свои. */
+function registryFor(def) {
+  return def.id === productionModule.productionPacking.id ? productionModule.registry(workEnv()) : registry(workEnv());
+}
 
 function validate(def) {
-  return validateDefinition(def, registry(workEnv()), { languages: cfg.org.languages });
+  return validateDefinition(def, registryFor(def), { languages: cfg.org.languages });
 }
 
 /**
@@ -424,7 +449,7 @@ async function startEngine(wantId = null) {
   engine?.stop();
   engine = createEngine({
     definition: def,
-    registry: registry(workEnv()),
+    registry: registryFor(def),
     journal,
     redact: redactEvent,
     scanWindowMs: cfg.org.settings.scanWindowMs ?? 300,
@@ -462,6 +487,47 @@ async function nextWorkflow() {
   await journal.append({ kind: 'session', action: 'workflow', workflow: next, user: session?.user.id ?? null, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
   await startEngine(next);
   toast(t('workflow.switched', { name: t(`workflow.${next}`) }));
+  render();
+}
+
+function workEnv() {
+  return {
+    // Пересылка к текущему координатору (локальному или облачному) по имени
+    // метода: координатор создаётся раньше движка и может смениться, а новые
+    // действия модулей не должны требовать правки этого списка.
+    coordinator: new Proxy({}, { get: (_, key) => { const v = coordinator?.[key]; return typeof v === 'function' ? v.bind(coordinator) : v; } }),
+    get workstation() { return { id: cfg.workstation.id, accepts: cfg.workstation.accepts, warehouse: cfg.workstation.warehouse }; },
+    marking: { get: (id) => marking.get(id) },
+    devices,
+    get production() { return production; },
+    operator: () => session?.user.id ?? null,
+    labels: { ...labelPreparer(rasterizeSticker), production: productionLabel },
+    printerConfig: () => cfg.workstation.printerConfig,
+  };
+}
+
+function onCommit(record, instance) {
+  // «Собрано» — любой финал процесса с сигналом «готово» (заказ, изделие, возврат).
+  const fin = engine?.definition.states[record.to];
+  if (fin?.type === 'final' && (fin.signal || 'done') === 'done' && record.from !== record.to) ui.done += 1;
+  if (record.kind === 'rejected') ui.rejected += 1;
+  if (instance.status === 'done') {
+    // Следующий заказ — новый экземпляр; «готово» ещё мигает на экране.
+    setTimeout(() => { if (engine.instance?.status === 'done') newInstance().then(render); }, 50);
+  }
+  if (record.seq % 10 === 0) coordinator.acceptHead({ workstation: cfg.workstation.id, shift: shift.id, hash: record.hash, count: record.seq, records: journal.records() }).catch(() => {});
+  render();
+}
+
+function onSignal({ signal, reason, params: p }) {
+  if (signal === 'accepted') { sound.play('accepted'); ui.flash = null; ui.reason = null; }
+  if (signal === 'done') { sound.play('done'); ui.flash = 'done'; ui.reason = null; setTimeout(() => { if (ui.flash === 'done') { ui.flash = null; render(); } }, 900); }
+  // Проверка КИЗ недоступна из-за истёкшего входа подписанта — сказать именно это.
+  if (reason === 'kiz.checkUnavailable' && p?.cause === 'gismt.noToken') reason = 'kiz.noToken';
+  if (signal === 'wrong') { sound.play('wrong'); ui.flash = 'wrong'; ui.reason = reason; ui.reasonParams = p; }
+  if (signal === 'error') { sound.play('error'); ui.reason = reason; ui.reasonParams = p; }
+  if (signal === 'supervisor') { sound.repeat('supervisor'); ui.reason = reason; ui.reasonParams = p; }
+  else if (signal !== 'wrong') sound.stopRepeat();
   render();
 }
 
@@ -666,6 +732,26 @@ async function connectDevices() {
     try { await adapter.connect(); } catch (error) { console.warn('scanner', spec, error); }
     scanners.push(adapter);
   }
+  // Весы (ТЗ 4.3): события идут в процесс как scale.stable / scale.changed.
+  await devices.get('scale')?.disconnect().catch(() => {});
+  devices.delete('scale');
+  const scaleSpec = cfg.workstation.scale || (cfg.demo || !epwa ? { kind: 'emulator' } : null);
+  const scale = scaleSpec?.kind === 'emulator' ? emulatedScale() : scaleSpec?.kind === 'serial' && epwa ? await (async () => {
+    const ports = await epwa.serial.getPorts().catch(() => []);
+    const port = ports.find((p) => p.path === scaleSpec.path);
+    return port ? serialScale(epwa, port, { baudRate: scaleSpec.baudRate || 9600, poll: !!scaleSpec.poll }) : null;
+  })() : null;
+  if (scale) {
+    devices.set('scale', scale);
+    scale.subscribe((e) => {
+      if (e.type === 'scale.stable' || e.type === 'scale.changed') {
+        ui.weight = e.payload;
+        if (e.type === 'scale.stable') engine?.dispatch(makeEvent('scale.stable', { source: 'scale', workstation: cfg.workstation.id, payload: e.payload }));
+        scheduleRender();
+      }
+    });
+    try { await scale.connect(); } catch { /* статус покажет «не подключены» */ }
+  }
   const printer = await printerFrom(cfg.workstation.printer || (cfg.demo || !epwa ? { kind: 'emulator' } : null));
   devices.delete('label-printer');
   if (printer) {
@@ -837,6 +923,42 @@ async function rasterizeSticker(sticker, config) {
   const label = { elements: [{ type: 'image', x: 0, y: 0, mono: toMono(g.getImageData(0, 0, w, h)) }] };
   label.preview = { image: labelImage(label, c), code: sticker.code };
   return label;
+}
+
+/** Этикетка изделия (модуль 2): название и масса растром, код — DataMatrix (КИЗ) или Code 128 (серийный). */
+async function productionLabel({ product, code, raw, grams, kind }, config) {
+  const c = { ...DEFAULT_PRINTER, ...config };
+  const w = mmToDots(c.widthMm, c.dpi);
+  const h = mmToDots(c.heightMm, c.dpi);
+  const text = textMono([productName(product || {}), `${formatWeight(grams)}`, kind === 'kiz' ? displayMarking(code) : code], { width: Math.round(w * 0.55), size: Math.round(h / 10) });
+  const m = c.dpi >= 300 ? 8 : 6;
+  const label = { elements: [
+    { type: 'image', x: mmToDots(3, c.dpi), y: mmToDots(3, c.dpi), mono: text.mono },
+    kind === 'kiz'
+      ? { type: 'datamatrix', x: w - m * 26 - mmToDots(3, c.dpi), y: mmToDots(3, c.dpi), module: m, text: raw, gs1: true }
+      : { type: 'barcode', x: mmToDots(3, c.dpi), y: Math.round(h * 0.55), height: Math.round(h * 0.32), module: c.dpi >= 300 ? 3 : 2, text: code },
+  ] };
+  label.preview = { image: labelImage(label, c), code, orderId: null };
+  return label;
+}
+
+/** Масса — внутри граммы, показ по настройке организации (ТЗ 8.5). */
+function formatWeight(grams) {
+  if (grams == null) return '—';
+  const unit = cfg.org.settings.weightUnit || 'g';
+  const nf = (v, d) => new Intl.NumberFormat(t.lang === 'pseudo' ? 'en' : t.lang, { maximumFractionDigits: d }).format(v);
+  if (unit === 'kg') return `${nf(grams / 1000, 3)} ${t('unit.kg')}`;
+  if (unit === 'lb') return `${nf(grams / 453.59237, 2)} ${t('unit.lb')}`;
+  if (unit === 'oz') return `${nf(grams / 28.349523125, 1)} ${t('unit.oz')}`;
+  return `${nf(grams, 1)} ${t('unit.g')}`;
+}
+
+async function seedProduction() {
+  const mug = DEMO_PRODUCTS[3];
+  const shoes = DEMO_PRODUCTS[5];
+  await production.setProduct({ barcode: mug.barcode, gtin: mug.gtin, name: mug.name, nameEn: mug.nameEn, minG: 345, maxG: 365, marked: false, serialPrefix: 'MUG' });
+  await production.setProduct({ barcode: shoes.barcode, gtin: shoes.gtin, name: shoes.name, nameEn: shoes.nameEn, minG: 780, maxG: 820, marked: true });
+  await production.importCodes(Array.from({ length: 10 }, (_, i) => makeKiz(shoes.gtin, `PRD${String(i + 1).padStart(10, '0')}`)));
 }
 
 async function printCalibration() {
@@ -1058,6 +1180,17 @@ function renderOperator() {
       el('div', { class: 'order__id' }, [el('span', { class: `mp mp--${order.marketplace}`, text: order.marketplace === 'wb' ? 'WB' : 'Ozon' }), el('span', { text: order.externalId })]),
     ]),
   ]) : null;
+  // Производство: вместо заказа — изделие, допуск и живое показание весов.
+  const isProd = engine.definition.id === productionModule.productionPacking.id;
+  const prodProduct = isProd && inst?.ctx?.barcode ? production.product(inst.ctx.barcode) : null;
+  const w = ui.weight;
+  const inRange = prodProduct && w?.grams != null && w.grams >= prodProduct.minG && w.grams <= prodProduct.maxG;
+  const weighPanel = isProd ? el('section', { class: `weigh${w?.stable ? ' is-stable' : ''}${prodProduct && w?.grams > 5 ? (inRange ? ' is-ok' : ' is-bad') : ''}` }, [
+    el('div', { class: 'weigh__value', text: w ? formatWeight(w.grams) : '—' }),
+    el('div', { class: 'weigh__meta', text: [prodProduct ? t('prod.tolerance', { min: formatWeight(prodProduct.minG), max: formatWeight(prodProduct.maxG) }) : null, w ? t(w.stable ? 'prod.stable' : 'prod.unstable') : t('prod.noScale')].filter(Boolean).join(' · ') }),
+    prodProduct && el('div', { class: 'weigh__name', text: productName(prodProduct) }),
+    inst?.ctx?.code && el('code', { class: 'weigh__code', text: inst.ctx.kind === 'kiz' ? displayMarking(inst.ctx.code) : inst.ctx.code }),
+  ]) : null;
   // Эмулятор принтера: этикетка этого заказа — рядом, как будто вышла из принтера.
   const printed = emulatorPrinter() && order ? ui.labels.find((l) => l.orderId === order.id) : null;
   const paper = printed ? el('figure', { class: 'out' }, [labelPaper(printed), el('figcaption', { text: printed.out ? t('emu.labelOut') : t('emu.labelLost') })]) : null;
@@ -1086,6 +1219,7 @@ function renderOperator() {
         ui.reason && ui.flash !== 'done' && el('p', { class: 'reason', text: reasonText(ui.reason, ui.reasonParams) }),
       ]),
       (card || items) && el('div', { class: 'op__order' }, [el('div', { class: 'op__stack' }, [card, items]), paper]),
+      weighPanel && el('div', { class: 'op__order' }, [weighPanel, emulatorPrinter() && ui.labels[0] && inst?.ctx?.code && ui.labels[0].code === inst.ctx.code ? el('figure', { class: 'out' }, [labelPaper(ui.labels[0]), el('figcaption', { text: t('emu.labelOut') })]) : null]),
     ]),
     supervisorPanel,
     el('footer', { class: 'ticker' }, ui.lastScans.map((s) => el('span', { class: `tick tick--${s.kind}` }, [el('time', { text: fmtTime(s.at) }), el('span', { text: s.text })]))),
@@ -1126,13 +1260,13 @@ const productColor = (p) => (t.lang === 'ru' ? p.color : p.colorEn || p.color);
 const productMeta = (p) => [productColor(p), p.size].filter((x) => x && x !== '—').join(' · ');
 
 // ----- Консоль -----
-const TABS = ['orders', 'returns', 'marking', 'signature', 'supplies', 'journal', 'devices', 'sheet', 'users', 'integrations', 'settings'];
+const TABS = ['orders', 'production', 'returns', 'marking', 'signature', 'supplies', 'journal', 'devices', 'sheet', 'users', 'integrations', 'settings'];
 function renderConsole() {
-  const tabs = TABS.filter((tab) => can(tab === 'supplies' || tab === 'returns' ? 'orders' : tab === 'marking' ? 'journal' : tab));
+  const tabs = TABS.filter((tab) => can(tab === 'supplies' || tab === 'returns' || tab === 'production' ? 'orders' : tab === 'marking' ? 'journal' : tab));
   const gs = gismt.status();
   if (!tabs.includes(consoleTab)) consoleTab = tabs[0] || 'journal';
   const body = {
-    orders: renderOrders, returns: renderReturns, marking: renderMarking, signature: renderSignature, supplies: renderSupplies, journal: renderJournal, devices: renderDevices,
+    orders: renderOrders, production: renderProduction, returns: renderReturns, marking: renderMarking, signature: renderSignature, supplies: renderSupplies, journal: renderJournal, devices: renderDevices,
     sheet: renderSheet, users: renderUsers, integrations: renderIntegrations, settings: renderSettings,
   }[consoleTab];
   return el('div', { class: 'console' }, [
@@ -1190,6 +1324,40 @@ function renderOrders() {
       statusTag(o.status),
       o.lease && s.leases[o.lease] ? `${s.leases[o.lease].workstation} · ${t('orders.until', { time: fmtTime(s.leases[o.lease].expiresAt) })}` : '',
     ]), t('orders.empty')),
+  ];
+}
+
+function renderProduction() {
+  const st = production.state;
+  const products = Object.values(st.products);
+  const num = (p, key) => el('input', { class: 'num', type: 'number', value: p[key], onchange: async (e) => { await production.setProduct({ barcode: p.barcode, [key]: Number(e.target.value) }); render(); } });
+  return [
+    el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.production') })]),
+    el('p', { class: 'hint', text: t('prodTab.how') }),
+    el('div', { class: 'stats' }, [counter(t('prodTab.made'), st.items.length), counter(t('prodTab.reworkCount'), st.rejects.filter((r) => r.decision === 'rework').length), counter(t('prodTab.scrapCount'), st.rejects.filter((r) => r.decision === 'scrap').length)]),
+    el('h3', { text: t('prodTab.products') }),
+    table([t('orders.col.items'), t('prodTab.min'), t('prodTab.max'), t('prodTab.marking'), t('prodTab.codesLeft')], products.map((p) => [
+      productName(p), num(p, 'minG'), num(p, 'maxG'),
+      p.marked ? t('prodTab.kiz') : t('prodTab.serial'),
+      p.marked ? el('span', { class: `status status--${production.available(p.gtin) ? 'completed' : 'wrong'}`, text: String(production.available(p.gtin)) }) : '—',
+    ]), t('prodTab.noProducts')),
+    el('div', { class: 'hstack' }, [
+      el('label', { class: 'btn' }, [t('prodTab.import'), el('input', { type: 'file', accept: '.txt,.csv', hidden: true, onchange: async (e) => {
+        const text = await e.target.files[0]?.text();
+        if (!text) return;
+        const { added } = await production.importCodes(text.split('\n').map((l) => l.split(/[\t;]/)[0]).filter(Boolean));
+        toast(t('prodTab.imported', { n: added }));
+        render();
+      } })]),
+    ]),
+    el('p', { class: 'hint', text: t('prodTab.importNote') }),
+    el('h3', { text: t('prodTab.log') }),
+    table([t('journal.col.time'), t('orders.col.items'), t('prodTab.weight'), t('prodTab.code'), t('orders.col.status')],
+      [...st.items.map((x) => ({ ...x, ok: true })), ...st.rejects].sort((a, b) => b.at - a.at).slice(0, 100).map((x) => [
+        fmtTime(x.at), productName(st.products[x.barcode] || { barcode: x.barcode }), formatWeight(x.grams),
+        x.code ? el('code', { text: x.code.startsWith('01') ? displayMarking(x.code) : x.code }) : '—',
+        el('span', { class: `status status--${x.ok ? 'completed' : 'wrong'}`, text: t(x.ok ? 'prodTab.ok' : `prodTab.${x.decision}`) }),
+      ]), t('prodTab.empty')),
   ];
 }
 
@@ -1365,6 +1533,16 @@ function renderDevices() {
       el('button', { class: 'btn', type: 'button', onclick: async () => { cfg.workstation.scanners.push({ kind: 'emulator' }); await saveConfig(); await connectDevices(); render(); }, text: t('devices.addEmulator') }),
     ]),
     el('p', { class: 'hint', text: t('devices.scannerNote') }),
+    el('h3', { text: t('devices.scale') }),
+    el('p', {}, [t('devices.printerNow'), ' ', el('b', { text: cfg.workstation.scale?.kind === 'serial' ? cfg.workstation.scale.path : devices.get('scale')?.emulator ? t('devices.emulator') : t('devices.noScale') })]),
+    el('div', { class: 'hstack' }, [
+      el('button', { class: 'btn', type: 'button', disabled: !epwa?.serial, onclick: async () => {
+        try { const port = await epwa.serial.requestPort(); cfg.workstation.scale = { kind: 'serial', path: port.path, baudRate: 9600 }; await saveConfig(); await connectDevices(); render(); } catch (e) { if (e?.code !== 'E_CANCELLED') toast(reasonText(e?.code || 'device.error')); }
+      }, text: t('devices.addScale') }),
+      el('button', { class: 'btn', type: 'button', onclick: async () => { cfg.workstation.scale = { kind: 'emulator' }; await saveConfig(); await connectDevices(); render(); }, text: t('devices.chooseEmulator') }),
+      devices.get('scale') && el('button', { class: 'btn', type: 'button', onclick: () => devices.get('scale').execute({ kind: 'tare' }).catch(() => {}), text: t('devices.tare') }),
+    ]),
+    field(t('devices.weightUnit'), el('select', { onchange: async (e) => { cfg.org.settings.weightUnit = e.target.value; await saveConfig(); render(); } }, ['g', 'kg', 'lb', 'oz'].map((u) => el('option', { value: u, selected: (cfg.org.settings.weightUnit || 'g') === u, text: t(`unit.${u}`) })))),
     el('h3', { text: t('devices.printer') }),
     el('p', {}, [t('devices.printerNow'), ' ', el('b', { text: printer ? printerLabel(printer) : t('devices.noPrinter') })]),
     el('div', { class: 'hstack' }, [
@@ -1896,6 +2074,26 @@ function renderEmulator() {
   } else if (stateName === 'await_condition') {
     title = t('emu.now.condition');
     now = [cmd('GOOD', 'chip--go'), cmd('DEFECT', 'chip--go'), cmd('WRONG_ITEM', 'chip--go')];
+  }
+  if (engine?.definition.id === productionModule.productionPacking.id) {
+    const scaleEm = devices.get('scale')?.emulator ? devices.get('scale') : null;
+    const prodP = ctx.barcode ? production.product(ctx.barcode) : null;
+    const put = (g, label, cls) => el('button', { class: `chip ${cls}`, type: 'button', onclick: async () => { scaleEm.put(0); await new Promise((r) => setTimeout(r, 30)); scaleEm.put(g, false); await new Promise((r) => setTimeout(r, 250)); scaleEm.put(g); }, text: label });
+    wrong = [];
+    if (stateName === 'identify') {
+      title = t('emu.now.prodScan');
+      now = Object.values(production.state.products).map((p) => btn(productName(p), p.barcode, 'chip--go'));
+    } else if (['await_weight', 'out_of_range'].includes(stateName) && prodP && scaleEm) {
+      const mid = Math.round((prodP.minG + prodP.maxG) / 2);
+      title = t('emu.now.weigh', { min: formatWeight(prodP.minG), max: formatWeight(prodP.maxG) });
+      now = [put(mid, t('emu.weighOk', { w: formatWeight(mid) }), 'chip--go')];
+      wrong = [put(prodP.minG - 20, t('emu.weighUnder', { w: formatWeight(prodP.minG - 20) }), 'chip--bad'), put(prodP.maxG + 25, t('emu.weighOver', { w: formatWeight(prodP.maxG + 25) }), 'chip--bad')];
+      if (stateName === 'out_of_range') now.push(cmd('REWORK'), cmd('SCRAP'));
+    } else if (stateName === 'verify_mark' && ctx.code) {
+      title = t('emu.now.mark');
+      now = [btn(t('emu.thisMark'), ctx.kind === 'kiz' ? ctx.raw : ctx.code, 'chip--go'), cmd('REPRINT')];
+      if (prodP) wrong = [btn(t('emu.wrong.productInstead'), prodP.barcode, 'chip--bad')];
+    }
   }
   if (inst && engine.state?.requires === 'supervisor') {
     title = t('emu.now.supervisor');

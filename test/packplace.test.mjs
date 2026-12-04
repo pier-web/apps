@@ -838,3 +838,95 @@ test('DataMatrix is printed by the printer: GS1 FNC1 and GS escapes in TSPL and 
   const tspl = new TextDecoder().decode(compileLabel({ elements: [{ type: 'datamatrix', x: 10, y: 10, module: 6, text: code, gs1: true }] }, { protocol: 'tspl' }));
   assert.match(tspl, /DMATRIX 10,10,156,156,c126,x6,"~10104607000000014215abc~02993ab_c"/);
 });
+
+// ---------- Модуль 2: производственная упаковка ----------
+
+async function productionRig() {
+  const prod = await import('../src/packplace/production.js');
+  const { emulatedScale } = await import('../src/packplace/scale.js');
+  const { createEngine } = await import('../src/packplace/engine.js');
+  const { openJournal } = await import('../src/packplace/journal.js');
+  const { openMarking, intake, redactEvent } = await import('../src/packplace/intake.js');
+  const { emulatedPrinter } = await import('../src/packplace/printer.js');
+  const { makeEvent } = await import('../src/packplace/events.js');
+  const store = memoryStore();
+  const clock = fakeClock();
+  const production = await prod.openProduction(store);
+  const jam = DEMO_PRODUCTS[3]; // кружка — серийный номер
+  const shoes = DEMO_PRODUCTS[5]; // кроссовки — КИЗ из пула
+  await production.setProduct({ barcode: jam.barcode, gtin: jam.gtin, name: jam.name, minG: 495, maxG: 505, marked: false });
+  await production.setProduct({ barcode: shoes.barcode, gtin: shoes.gtin, name: shoes.name, minG: 780, maxG: 820, marked: true });
+  await production.importCodes([makeKiz(shoes.gtin, 'PRD0000000001'), makeKiz(shoes.gtin, 'PRD0000000002')]);
+  const scale = emulatedScale();
+  const printer = emulatedPrinter({ protocol: 'zpl' });
+  const marking = await openMarking(store);
+  const env = {
+    production, devices: new Map([['label-printer', printer]]), operator: () => 'U1',
+    labels: { production: async ({ code, raw, kind }) => ({ elements: [kind === 'kiz' ? { type: 'datamatrix', x: 10, y: 10, text: raw, gs1: true } : { type: 'barcode', x: 10, y: 10, height: 60, text: code }] }) },
+  };
+  const journal = await openJournal(store, 'journal/P');
+  const signals = [];
+  const engine = createEngine({ definition: prod.productionPacking, registry: prod.registry(env), journal, clock, redact: redactEvent, hooks: { onSignal: (s) => signals.push(s) } });
+  scale.subscribe((e) => { if (e.type === 'scale.stable') engine.dispatch(makeEvent('scale.stable', { source: 'scale', payload: e.payload, now: clock.now() })); });
+  const key = newOrgKey();
+  return {
+    prod, production, scale, printer, engine, signals, jam, shoes,
+    async scan(code) {
+      const taken = await intake({ code, bytes: new Uint8Array([...code].map((c) => c.charCodeAt(0))), transport: 'hid-pos' }, { org: ORG, orgKey: key, marking, isStickerCode: () => false });
+      engine.dispatch(makeEvent(taken.type, { source: 'scanner', payload: taken.payload, now: clock.now() }));
+      await engine.settled();
+    },
+    async weigh(g) { scale.put(g); await engine.settled(); },
+    async command(name) { engine.dispatch(makeEvent('operator.command', { source: 'scanner', payload: { command: name, role: 'operator' }, now: clock.now() })); await engine.settled(); },
+    get state() { return engine.instance.state; },
+    get ctx() { return engine.instance.ctx; },
+  };
+}
+
+test('production: weight in tolerance → serial or KIZ from the pool → label → scan of the applied mark → registered', async () => {
+  const r = await productionRig();
+  assert.deepEqual(validateDefinition(r.prod.productionPacking, r.prod.registry({}), { languages: ['ru', 'en'] }).errors, []);
+  await r.engine.start(); await r.engine.settled();
+  await r.scan(r.shoes.barcode);
+  assert.equal(r.state, 'await_weight');
+  await r.weigh(803);
+  assert.equal(r.state, 'verify_mark');
+  assert.equal(r.ctx.kind, 'kiz');
+  const zpl = new TextDecoder().decode(r.printer.jobs[0].bytes);
+  assert.match(zpl, /\^BXN/);
+  await r.scan(r.shoes.barcode);
+  assert.equal(r.signals.at(-1).reason, 'prod.otherMark');
+  await r.scan(makeKiz(r.shoes.gtin, 'PRD0000000001'));
+  assert.equal(r.engine.instance.status, 'done');
+  assert.equal(r.production.state.items.length, 1);
+  assert.equal(r.production.available(r.shoes.gtin), 1);
+});
+
+test('production: out of tolerance → rework or scrap with the reason recorded', async () => {
+  const r = await productionRig();
+  await r.engine.start(); await r.engine.settled();
+  await r.scan(r.jam.barcode);
+  await r.weigh(480);
+  assert.equal(r.state, 'out_of_range');
+  assert.equal(r.signals.at(-1).reason, 'weight.under');
+  await r.weigh(0);
+  await r.weigh(499);                     // исправили и перевесили — в допуске
+  assert.equal(r.state, 'verify_mark');
+  assert.equal(r.ctx.kind, 'serial');
+  await r.scan(r.ctx.code);
+  assert.equal(r.engine.instance.status, 'done');
+  await r.engine.start(); await r.engine.settled();
+  await r.scan(r.jam.barcode);
+  await r.weigh(530);
+  assert.equal(r.signals.at(-1).reason, 'weight.over');
+  await r.command('SCRAP');
+  assert.equal(r.engine.instance.status, 'done');
+  assert.deepEqual(r.production.state.rejects.map((x) => [x.decision, x.reason, x.grams]), [['scrap', 'outOfRange', 530]]);
+});
+
+test('module 2 needs no change in core and devices: they never mention it', async () => {
+  for (const name of ['engine.js', 'validate.js', 'journal.js', 'store.js', 'expr.js', 'events.js', 'i18n.js', 'scanner.js', 'printer.js', 'scale.js', 'gs1.js', 'code128.js']) {
+    const text = await readFile(new URL(`../src/packplace/${name}`, import.meta.url), 'utf8');
+    assert.ok(!/production|prod\.|marketplace\.js|wildberries|ozon/i.test(text.replace(/\/\/.*$/gm, '')), `${name} mentions a module`);
+  }
+});

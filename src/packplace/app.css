@@ -323,3 +323,14 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 84px; }
 
 .counter--wf b { font-size: 22px; line-height: 34px; color: var(--brand); }
 .docbody { margin: 10px 0 0; padding: 12px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--edge); font: 12.5px/1.5 var(--mono); max-block-size: 260px; overflow: auto; }
+
+.weigh { display: flex; flex-direction: column; gap: 6px; padding: 20px 24px; border-radius: 18px; border: 2px solid var(--edge); background: color-mix(in srgb, var(--bg) 78%, transparent); min-inline-size: 420px; }
+.weigh__value { font: 750 clamp(56px, 6vw, 110px)/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--fg-2); }
+.weigh.is-stable .weigh__value { color: var(--fg); }
+.weigh.is-ok { border-color: var(--ok-bg); }
+.weigh.is-bad { border-color: var(--bad-bg); }
+.weigh.is-bad .weigh__value { color: var(--bad); }
+.weigh__meta { font-size: 20px; color: var(--fg-2); }
+.weigh__name { font: 700 26px/1.2 var(--font-display); }
+.weigh__code { font-size: 16px; color: var(--brand); }
+.num { inline-size: 90px; min-block-size: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--edge); background: var(--bg); color: var(--fg); }
