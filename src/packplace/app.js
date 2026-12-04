@@ -1105,10 +1105,10 @@ function topBar(extra = []) {
 
 // ----- Первый запуск -----
 function renderSetup() {
-  const form = el('form', { class: 'setup card', onsubmit: async (e) => {
+  const create = el('form', { class: 'setup__form', 'data-mode': 'solo', onsubmit: async (e) => {
     e.preventDefault();
     const data = new FormData(e.target);
-    if (String(data.get('pin')).length < 4) { toast(t('setup.pinShort')); return; }
+    if (String(data.get('pin')).length < PIN_MIN) { toast(t('setup.pinShort')); return; }
     cfg = defaultConfig();
     cfg.org.name = String(data.get('org')).trim();
     cfg.org.inn = String(data.get('inn')).trim();
@@ -1118,20 +1118,19 @@ function renderSetup() {
     await saveConfig();
     await boot();
   } }, [
-    el('h1', { text: t('setup.title') }),
-    el('p', { class: 'muted', text: t('setup.lead') }),
-    field(t('setup.org'), el('input', { name: 'org', required: true, autocomplete: 'organization' })),
-    field(t('setup.inn'), el('input', { name: 'inn', inputmode: 'numeric', pattern: '\\d{10}|\\d{12}', placeholder: '7700000000' })),
-    field(t('setup.ws'), el('input', { name: 'ws', placeholder: t('setup.wsPlaceholder') })),
-    field(t('setup.name'), el('input', { name: 'name', required: true, autocomplete: 'name' })),
-    field(t('setup.pin'), el('input', { name: 'pin', required: true, inputmode: 'numeric', type: 'password', minlength: 4, autocomplete: 'new-password' })),
-    el('div', { class: 'hstack' }, [
-      el('button', { class: 'btn btn--primary', type: 'submit', text: t('setup.create') }),
-      el('a', { class: 'btn', href: '?demo', text: t('setup.tryDemo') }),
+    el('div', { class: 'setup__pair' }, [
+      field(t('setup.org'), el('input', { name: 'org', required: true, autocomplete: 'organization' })),
+      field(t('setup.inn'), el('input', { name: 'inn', inputmode: 'numeric', pattern: '\\d{10}|\\d{12}', placeholder: t('setup.innPlaceholder') })),
     ]),
-    !epwa && el('p', { class: 'hint' }, [t('setup.browserNote'), ' ', el('button', { class: 'link', type: 'button', onclick: openInPier, text: t('setup.openInPier') })]),
+    field(t('setup.ws'), el('input', { name: 'ws', placeholder: t('setup.wsPlaceholder') })),
+    el('div', { class: 'setup__pair' }, [
+      field(t('setup.name'), el('input', { name: 'name', required: true, autocomplete: 'name' })),
+      field(t('setup.pin'), el('input', { name: 'pin', required: true, inputmode: 'numeric', type: 'password', minlength: PIN_MIN, maxlength: PIN_MAX, pattern: '\\d{4,8}', autocomplete: 'new-password' })),
+    ]),
+    el('p', { class: 'setup__note', text: t('setup.ownerNote') }),
+    el('button', { class: 'btn btn--primary btn--big', type: 'submit', text: t('setup.create') }),
   ]);
-  const join = el('form', { class: 'setup card', onsubmit: async (e) => {
+  const join = el('form', { class: 'setup__form', 'data-mode': 'join', hidden: true, onsubmit: async (e) => {
     e.preventDefault();
     const data = new FormData(e.target);
     try {
@@ -1139,14 +1138,46 @@ function renderSetup() {
       await boot();
     } catch (error) { toast(reasonText(error.code || 'net.unreachable')); }
   } }, [
-    el('h2', { text: t('setup.joinTitle') }),
-    el('p', { class: 'muted', text: t('setup.joinLead') }),
     field(t('setup.serverUrl'), el('input', { name: 'url', type: 'url', required: true, placeholder: 'https://packplace.example.ru' })),
-    field(t('setup.regCode'), el('input', { name: 'code', required: true, inputmode: 'numeric', pattern: '\\d{6}', autocomplete: 'one-time-code' })),
-    field(t('setup.ws'), el('input', { name: 'ws', placeholder: t('setup.wsPlaceholder') })),
-    el('div', { class: 'hstack' }, [el('button', { class: 'btn btn--primary', type: 'submit', text: t('setup.join') })]),
+    el('div', { class: 'setup__pair' }, [
+      field(t('setup.regCode'), el('input', { name: 'code', required: true, inputmode: 'numeric', pattern: '\\d{6}', autocomplete: 'one-time-code' }), t('setup.regCodeHint')),
+      field(t('setup.ws'), el('input', { name: 'ws', placeholder: t('setup.wsPlaceholder') })),
+    ]),
+    el('button', { class: 'btn btn--primary btn--big', type: 'submit', text: t('setup.join') }),
   ]);
-  return el('main', { class: 'center' }, el('div', { class: 'setup-pair' }, [form, join]));
+  // Формы переключаются без перерисовки — введённое не теряется.
+  const choose = (mode) => {
+    for (const f of [create, join]) f.hidden = f.dataset.mode !== mode;
+    (mode === 'solo' ? create : join).querySelector('input')?.focus();
+  };
+  const option = (mode, title, text) => el('label', { class: 'mode' }, [
+    el('input', { type: 'radio', name: 'setup-mode', value: mode, checked: mode === 'solo', onchange: () => choose(mode) }),
+    el('span', { class: 'mode__title', text: title }),
+    el('span', { class: 'mode__text', text }),
+  ]);
+  const steps = ['setup.line.1', 'setup.line.2', 'setup.line.3', 'setup.line.4'];
+  return el('main', { class: 'setup' }, [
+    el('section', { class: 'setup__intro' }, [
+      el('div', { class: 'setup__brand' }, [el('span', { class: 'bar__logo', 'aria-hidden': 'true' }, icon('box', 18)), el('b', { text: t('app.title') })]),
+      el('h1', { class: 'setup__title', text: t('setup.title') }),
+      el('p', { class: 'setup__lead', text: t('setup.lead') }),
+      el('ol', { class: 'setup__line', 'aria-label': t('setup.lineLabel') }, steps.map((k) => el('li', { text: t(k) }))),
+      el('div', { class: 'setup__demo' }, [
+        el('a', { class: 'btn', href: '?demo', text: t('setup.tryDemo') }),
+        el('span', { text: t('setup.demoNote') }),
+      ]),
+      !epwa && el('p', { class: 'setup__browser' }, [t('setup.browserNote'), ' ', el('button', { class: 'link', type: 'button', onclick: openInPier, text: t('setup.openInPier') })]),
+    ]),
+    el('section', { class: 'setup__panel' }, [
+      el('h2', { text: t('setup.modeTitle') }),
+      el('div', { class: 'modes', role: 'radiogroup' }, [
+        option('solo', t('setup.solo'), t('setup.soloText')),
+        option('join', t('setup.multi'), t('setup.multiText')),
+      ]),
+      create,
+      join,
+    ]),
+  ]);
 }
 
 function field(label, input, hint) {

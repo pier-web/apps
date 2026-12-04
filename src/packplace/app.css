@@ -114,13 +114,52 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 88px; }
 .dev--idle::before, .dev--none::before { background: var(--rule); }
 .chip-wf { padding: 5px 12px; border-radius: var(--r-s); border: 1px solid var(--kraft); color: var(--kraft-ink); font-weight: 650; font-size: 13.5px; }
 
-/* ---------- Первый запуск ---------- */
+/* ---------- Первый запуск ----------
+   Та же раскладка, что у входа: слева — что это за место (крупно), справа — один
+   вопрос и одна форма под ответ. Рельс шагов — уменьшенный рельс экрана оператора:
+   человек видит, что будет делать упаковщик, ещё до настройки. */
 .center { flex: 1; display: grid; place-items: center; padding: 28px; overflow: auto; }
-.setup-pair { inline-size: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 500px)); gap: 22px; justify-content: center; align-items: start; }
 .card { inline-size: min(500px, 100%); background: var(--paper); border-radius: var(--r-m); padding: 30px; }
-.setup h1 { margin: 0 0 8px; font-size: 28px; line-height: 1.15; font-weight: 750; letter-spacing: -0.01em; }
-.setup h2 { margin: 0 0 8px; font-size: 21px; font-weight: 700; }
-.setup .hstack { margin-block-start: 10px; }
+.setup { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 560px); gap: clamp(32px, 5vw, 72px); align-items: center; padding: calc(40px + var(--tb)) clamp(24px, 5vw, 72px) 40px; overflow: auto; }
+.setup__intro { display: flex; flex-direction: column; gap: 18px; max-inline-size: 60ch; }
+.setup__brand { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+.setup__brand b { font-weight: 650; color: var(--ink-2); }
+.setup__title { margin: 0; font-size: clamp(40px, 4.6vw, 68px); line-height: 1.02; font-weight: 780; letter-spacing: -0.02em; text-wrap: balance; }
+.setup__lead { margin: 0; font-size: 18px; line-height: 1.5; color: var(--ink-2); max-inline-size: 46ch; }
+.setup__line { list-style: none; counter-reset: s; margin: 8px 0 6px; padding: 0; display: flex; max-inline-size: 620px; }
+.setup__line li { counter-increment: s; flex: 1 1 auto; white-space: nowrap; display: flex; align-items: center; gap: 8px; padding-block: 10px; border-block-end: 4px solid var(--rule); color: var(--ink-2); font-weight: 650; font-size: 14px; min-inline-size: 0; animation: setup-step 4.8s ease-in-out 0.4s 1 both; }
+.setup__line li + li { padding-inline-start: 10px; }
+.setup__line li::before { content: counter(s); flex: none; display: grid; place-items: center; inline-size: 24px; block-size: 24px; border-radius: 50%; border: 2px solid currentColor; font-size: 12px; font-weight: 750; }
+.setup__line li:nth-child(2) { animation-delay: 1.4s; }
+.setup__line li:nth-child(3) { animation-delay: 2.4s; }
+.setup__line li:nth-child(4) { animation-delay: 3.4s; }
+/* Один проход по рельсу при открытии: шаги по очереди «загораются» крафтом. */
+@keyframes setup-step { 0%, 100% { color: var(--ink-2); border-color: var(--rule); } 8%, 20% { color: var(--ink); border-color: var(--kraft); } }
+.setup__demo { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-block-start: 6px; }
+.setup__demo span { font-size: 14px; color: var(--ink-3); }
+.setup__browser { margin: 0; padding: 12px 14px; border-radius: var(--r-s); background: color-mix(in srgb, var(--signal) 18%, var(--paper)); font-size: 14px; color: var(--ink); max-inline-size: 56ch; }
+.setup__browser .link { padding: 0; }
+.setup__panel { background: var(--paper); border-radius: var(--r-m); padding: 30px; display: flex; flex-direction: column; gap: 18px; }
+.setup__panel h2 { margin: 0; font-size: 22px; font-weight: 700; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mode { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: var(--r-m); border: 1.5px solid var(--rule); cursor: pointer; }
+.mode:hover { border-color: var(--ink-3); }
+.mode input { position: absolute; opacity: 0; pointer-events: none; }
+.mode:has(input:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.mode:has(input:focus-visible) { outline: 2px solid var(--kraft); outline-offset: 2px; }
+.mode__title { font-weight: 700; font-size: 16px; }
+.mode__text { font-size: 13.5px; line-height: 1.4; color: var(--ink-2); }
+.setup__form { display: flex; flex-direction: column; }
+.setup__form[hidden] { display: none; }
+.setup__pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.setup__note { margin: -2px 0 18px; font-size: 13.5px; line-height: 1.45; color: var(--ink-2); }
+.btn--big { min-block-size: 48px; font-size: 16px; }
+.setup__form .btn--big { align-self: stretch; }
+@media (max-width: 960px) {
+  .setup { grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .setup__title { font-size: 40px; }
+}
+@media (max-width: 560px) { .modes, .setup__pair { grid-template-columns: 1fr; } }
 
 /* ---------- Вход ---------- */
 .login { flex: 1; display: flex; flex-direction: column; min-block-size: 0; }
@@ -136,6 +175,7 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 88px; }
 .guide li { counter-increment: g; display: grid; grid-template-columns: 28px 1fr; column-gap: 8px; }
 .guide li::before { content: counter(g); grid-row: span 2; inline-size: 24px; block-size: 24px; border-radius: 50%; background: var(--kraft); color: #fff; font-weight: 700; font-size: 13px; display: grid; place-items: center; }
 .guide b { font-weight: 700; }
+.login__intro > a.btn { align-self: flex-start; }
 .guide span { color: var(--ink-2); }
 .login__who { display: flex; flex-direction: column; gap: 18px; justify-content: center; }
 .login__who h2 { margin: 0; font-size: 24px; font-weight: 700; }
