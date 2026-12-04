@@ -771,6 +771,13 @@ function labelImage(label, config) {
         img.data[i] = v; img.data[i + 1] = v; img.data[i + 2] = v; img.data[i + 3] = 255;
       }
       g.putImageData(img, el.x + ox, el.y + oy);
+    } else if (el.type === 'datamatrix') {
+      // Растра DataMatrix у страницы нет (кодирует принтер): предпросмотр — рамка
+      // нужного размера с точками-«модулями», а сам код — подписью под ней.
+      const side = (el.module || 6) * 26;
+      g.fillRect(el.x + ox, el.y + oy, 2, side);
+      g.fillRect(el.x + ox, el.y + oy + side - 2, side, 2);
+      for (let i = 0; i < side; i += (el.module || 6) * 2) { g.fillRect(el.x + ox + i, el.y + oy, el.module || 6, el.module || 6); g.fillRect(el.x + ox + side - (el.module || 6), el.y + oy + i, el.module || 6, el.module || 6); }
     } else if (el.type === 'barcode') {
       let x = el.x + ox;
       code128Modules(el.text).forEach((m, i) => {

@@ -76,7 +76,11 @@ const concat = (parts) => {
 
 /**
  * Этикетка → байты для принтера.
- * label: { elements: [ { type: 'image', x, y, mono } | { type: 'barcode', x, y, height, module, text } ] },
+ * label: { elements: [ { type: 'image', x, y, mono } | { type: 'barcode', x, y, height, module, text }
+ *                      | { type: 'datamatrix', x, y, module, text, gs1 } ] },
+ * DataMatrix (КИЗ на продукции) печатает сам принтер: GS1-режим с FNC1 в начале,
+ * разделители GS внутри — экранированием языка принтера. Как именно принтер
+ * понимает FNC1 и GS, проверяется на этапе 1 на двух моделях (ТЗ 9.3).
  * координаты — в точках принтера.
  */
 export function compileLabel(label, config = DEFAULT_PRINTER, copies = 1) {
@@ -92,6 +96,10 @@ export function compileLabel(label, config = DEFAULT_PRINTER, copies = 1) {
         parts.push(`^FO${el.x},${el.y}^GFA,${total},${total},${el.mono.rowBytes},${hex(el.mono.bits)}^FS`);
       } else if (el.type === 'barcode') {
         parts.push(`^FO${el.x},${el.y}^BY${el.module || 2}^BCN,${el.height},N,N,N^FD${el.text}^FS`);
+      } else if (el.type === 'datamatrix') {
+        // ^BX качество 200 (ECC200); escape «_»: _1 — FNC1, GS (0x1D) — _1D через ^FH.
+        const data = (el.gs1 ? '_1' : '') + [...el.text].map((ch) => (ch === '\x1d' ? '_1D' : ch === '_' ? '_5F' : ch)).join('');
+        parts.push(`^FO${el.x},${el.y}^BXN,${el.module || 6},200,,,,_^FH_^FD${data}^FS`);
       }
     }
     parts.push(`^PQ${copies}`, '^XZ', '');
@@ -122,6 +130,12 @@ export function compileLabel(label, config = DEFAULT_PRINTER, copies = 1) {
     } else if (el.type === 'barcode') {
       const m = el.module || 2;
       parts.push(`BARCODE ${el.x},${el.y},"128",${el.height},0,0,${m},${m},"${quote(el.text)}"\r\n`);
+    } else if (el.type === 'datamatrix') {
+      // TSPL DMATRIX: ~1 в начале — FNC1 (GS1), GS внутри — ~029 (escape «~» включён префиксом x-параметра c126).
+      const m = el.module || 6;
+      const side = m * 26;
+      const data = (el.gs1 ? '~1' : '') + [...el.text].map((ch) => (ch === '\x1d' ? '~029' : ch === '~' ? '~126' : ch)).join('');
+      parts.push(`DMATRIX ${el.x},${el.y},${side},${side},c126,x${m},"${quote(data)}"\r\n`);
     }
   }
   parts.push(`PRINT 1,${copies}\r\n`);

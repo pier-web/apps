@@ -811,3 +811,30 @@ test('return: a swapped marking code is flagged; a defective item cannot go back
   assert.equal(r.items[0].kizMatches, false);
   await assert.rejects(() => packer.coordinator.resolveReturn({ returnId: r.id, index: 0, decision: 'restock' }), { code: 'return.notGood' });
 });
+
+// ---------- Весы и DataMatrix (слой устройств) ----------
+
+test('scale: ASCII stream parsing, one stable event per placed item, tare', async () => {
+  const { parseScaleLine, emulatedScale } = await import('../src/packplace/scale.js');
+  assert.deepEqual(parseScaleLine('ST,GS,+  0.500kg'), { grams: 500, stable: true, net: false });
+  assert.equal(parseScaleLine('US,NT,+  0.499kg').stable, false);
+  assert.equal(parseScaleLine('garbage'), null);
+  const scale = emulatedScale();
+  const stable = [];
+  scale.subscribe((e) => e.type === 'scale.stable' && stable.push(e.payload.grams));
+  scale.put(497, false); scale.put(500); scale.put(500); scale.put(501);
+  assert.deepEqual(stable, [500], 'no repeated events while the item lies still');
+  scale.put(0); scale.put(498);
+  assert.deepEqual(stable, [500, 0, 498]);
+  await scale.execute({ kind: 'tare' });
+  scale.put(508);
+  assert.equal(scale.reading.grams, 10);
+});
+
+test('DataMatrix is printed by the printer: GS1 FNC1 and GS escapes in TSPL and ZPL', () => {
+  const code = `0104607000000014215abc${GS}93ab_c`;
+  const zpl = new TextDecoder().decode(compileLabel({ elements: [{ type: 'datamatrix', x: 10, y: 10, module: 6, text: code, gs1: true }] }, { protocol: 'zpl' }));
+  assert.match(zpl, /\^BXN,6,200,,,,_\^FH_\^FD_10104607000000014215abc_1D93ab_5Fc\^FS/);
+  const tspl = new TextDecoder().decode(compileLabel({ elements: [{ type: 'datamatrix', x: 10, y: 10, module: 6, text: code, gs1: true }] }, { protocol: 'tspl' }));
+  assert.match(tspl, /DMATRIX 10,10,156,156,c126,x6,"~10104607000000014215abc~02993ab_c"/);
+});
