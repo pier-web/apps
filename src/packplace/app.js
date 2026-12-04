@@ -32,8 +32,7 @@ import { svg as code128, modules as code128Modules } from './code128.js';
 import { displayMarking } from './gs1.js';
 import { demoMarketplace, demoKizChecker, demoKiz, demoDocumentSender, makeKiz, DEMO_PRODUCTS } from './demo.js';
 import { pierHttp } from './http.js';
-import { wildberries } from './wildberries.js';
-import { ozon } from './ozon.js';
+import { MARKETPLACES, marketplace, mpName, mpShort, MARKETPLACE_SECRETS } from './marketplaces.js';
 import { gismtAuth, kizChecker, documentSender, GISMT } from './chestnyznak.js';
 import { gismtSession, pierSigner, demoSigner, demoGismtAuth, rankCertificates, describeCertificate } from './signer.js';
 import { launchApp, canInstallApp, PIER_DOWNLOAD_URL } from '../pier-launch.js';
@@ -230,7 +229,7 @@ function defaultConfig() {
     org: { id: randomId(6), createdAt: Date.now(), name: '', inn: '', lang: LANGS.includes(deviceLang) ? deviceLang : 'en', languages: [...LANGS], settings: { deferKizCheck: false, idleMinutes: 10, scanWindowMs: 300 } },
     users: [],
     workstation: { id: 'WS1', name: '', accepts: 'any', warehouse: null, scanners: [], printer: null, printerConfig: { ...DEFAULT_PRINTER } },
-    integrations: { wb: { enabled: false }, ozon: { enabled: false, clientId: '' }, gismt: { enabled: false, env: 'production' } },
+    integrations: { ...Object.fromEntries(MARKETPLACES.map((m) => [m.id, { enabled: false }])), gismt: { enabled: false, env: 'production' } },
     demo: false,
   };
 }
@@ -268,7 +267,7 @@ async function boot() {
   // его вместе с демо-ключами, и открывается первый запуск.
   if (!DEMO && cfg?.demo) {
     await store.clear();
-    for (const key of ['org-key', 'gismt-session']) { try { await secrets.delete(key); } catch { /* нет — и ладно */ } }
+    for (const key of ['org-key', 'gismt-session', ...MARKETPLACE_SECRETS]) { try { await secrets.delete(key); } catch { /* нет — и ладно */ } }
     cfg = null;
   }
   if (DEMO && !cfg) cfg = await demoConfig();
@@ -401,20 +400,27 @@ async function registerRemote(url, code, name) {
   await saveConfig();
 }
 
+const mpLabel = (id) => mpShort(id, t.lang);
+/** Настройки площадки; у мест, созданных до её появления, записи нет. */
+const integ = (id) => (cfg.integrations[id] ??= { enabled: false });
+/** Площадки, с которыми место работает: включённые (в демо — все). */
+const activeMarketplaces = () => MARKETPLACES.map((m) => m.id).filter((id) => cfg.demo || integ(id).enabled);
+
 function buildIntegrations() {
   const out = {};
   if (cfg.demo) {
-    out.wb = demoMarketplace('wb');
-    out.ozon = demoMarketplace('ozon');
+    for (const m of MARKETPLACES) out[m.id] = demoMarketplace(m.id);
     return out;
   }
   if (!epwa) return out;
   const http = pierHttp(epwa);
-  if (cfg.integrations.wb.enabled) {
-    out.wb = lazyAdapter(async () => wildberries({ token: await secrets.get('wb-token'), http, stickerType: cfg.workstation.printerConfig.protocol === 'zpl' ? 'zplv' : 'svg' }));
-  }
-  if (cfg.integrations.ozon.enabled) {
-    out.ozon = lazyAdapter(async () => ozon({ clientId: cfg.integrations.ozon.clientId, apiKey: await secrets.get('ozon-key'), http }));
+  for (const m of MARKETPLACES) {
+    if (!integ(m.id).enabled) continue;
+    out[m.id] = lazyAdapter(async () => {
+      const values = {};
+      for (const f of m.fields) if (f.secret) values[f.secret] = await secrets.get(f.secret);
+      return m.create({ cfg, settings: integ(m.id), secret: (key) => values[key], http });
+    });
   }
   return out;
 }
@@ -1156,7 +1162,7 @@ function kizState() {
 }
 
 function topBar(extra = []) {
-  const configured = cfg.demo || isRemote() || cfg.integrations.wb.enabled || cfg.integrations.ozon.enabled;
+  const configured = cfg.demo || isRemote() || activeMarketplaces().length > 0;
   const integ = Object.values(coordinator?.status.integrations || {});
   let netState = !navigator.onLine && !cfg.demo ? 'offline' : !configured ? 'none' : integ.includes('degraded') ? 'degraded' : integ.length ? 'ready' : 'unknown';
   // Облачный координатор: связь с сервером важнее площадок — без неё только пакет аренд (ТЗ 8.2).
@@ -1183,7 +1189,7 @@ function renderSetup() {
     cfg = defaultConfig();
     cfg.org.name = String(data.get('org')).trim();
     cfg.org.inn = String(data.get('inn')).trim();
-    cfg.workstation.name = String(data.get('ws')).trim() || 'WS1';
+    cfg.workstation.name = String(data.get('ws')).trim() || t('setup.wsPlaceholder');
     const pin = await hashPin(String(data.get('pin')));
     cfg.users.push({ id: 'U1', name: String(data.get('name')).trim(), role: 'owner', lang: cfg.org.lang, pin, cardVersion: 1 });
     await saveConfig();
@@ -1380,7 +1386,7 @@ function renderOperator() {
     el('div', { class: 'order__text' }, [
       el('div', { class: 'order__name', text: productName(current.product || {}) }),
       el('div', { class: 'order__meta', text: productMeta(current.product || {}) }),
-      el('div', { class: 'order__id' }, [el('span', { class: `mp mp--${order.marketplace}`, text: order.marketplace === 'wb' ? 'WB' : 'Ozon' }), el('span', { text: order.externalId })]),
+      el('div', { class: 'order__id' }, [el('span', { class: `mp mp--${order.marketplace}`, text: mpLabel(order.marketplace) }), el('span', { text: order.externalId })]),
     ]),
   ]) : null;
   // Производство: вместо заказа — изделие, допуск и живое показание весов.
@@ -1575,7 +1581,7 @@ function renderOrders() {
     ] : []),
     el('h3', { text: t('orders.all') }),
     table([t('orders.col.order'), t('orders.col.items'), t('orders.col.shipBy'), t('orders.col.status'), t('orders.col.lease')], orders.map((o) => [
-      el('span', {}, [el('span', { class: `mp mp--${o.marketplace}`, text: o.marketplace === 'wb' ? 'WB' : 'Ozon' }), ' ', o.externalId]),
+      el('span', {}, [el('span', { class: `mp mp--${o.marketplace}`, text: mpLabel(o.marketplace) }), ' ', o.externalId]),
       o.items.map((it) => `${productName(s.products[it.barcode] || { barcode: it.barcode })} ×${it.qty}`).join(', '),
       o.shipBy ? fmtDateTime(Date.parse(o.shipBy)) : '—',
       statusTag(o.status),
@@ -1622,7 +1628,7 @@ function renderReturns() {
   const s = coordinator.state;
   const list = Object.values(s.returns || {}).sort((a, b) => b.at - a.at);
   const waiting = list.filter((r) => r.status === 'quarantine');
-  const orderName = (id) => { const o = s.orders[id]; return o ? `${o.marketplace === 'wb' ? 'WB' : 'Ozon'} ${o.externalId}` : id; };
+  const orderName = (id) => { const o = s.orders[id]; return o ? `${mpLabel(o.marketplace)} ${o.externalId}` : id; };
   const rows = waiting.flatMap((r) => r.items.map((it, index) => ({ r, it, index }))).filter(({ it }) => !it.decision);
   return [
     el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.returns') })]),
@@ -1654,7 +1660,7 @@ function renderMarking() {
   const quarantine = codes.filter((m) => m.status === 'quarantine' && !m.decision);
   const st = kizState();
   const env = cfg.demo ? 'demo' : cfg.integrations.gismt.env;
-  const orderName = (id) => { const o = s.orders[id]; return o ? `${o.marketplace === 'wb' ? 'WB' : 'Ozon'} ${o.externalId}` : '—'; };
+  const orderName = (id) => { const o = s.orders[id]; return o ? `${mpLabel(o.marketplace)} ${o.externalId}` : '—'; };
   const productOfGtin = (gtin) => Object.values(s.products).find((p) => p.gtin === gtin);
   const deferred = codes.filter((m) => m.check === 'deferred').length;
   return [
@@ -1702,13 +1708,13 @@ function renderSupplies() {
   const failed = s.outbox.filter((x) => x.status !== 'completed');
   return [
     el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.supplies') })]),
-    el('div', { class: 'stats' }, ['wb', 'ozon'].map((mp) => el('div', { class: 'counter' }, [
-      el('b', { text: String(ready(mp)) }), el('span', { text: t('supply.ready', { mp: mp === 'wb' ? 'Wildberries' : 'Ozon' }) }),
+    el('div', { class: 'stats' }, activeMarketplaces().map((mp) => el('div', { class: 'counter' }, [
+      el('b', { text: String(ready(mp)) }), el('span', { text: t('supply.ready', { mp: mpName(mp, t.lang) }) }),
       ready(mp) ? el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { await coordinator.createSupply(mp); render(); }, text: t('supply.create') }) : null,
     ]))),
     ui.supplyScan && el('div', { class: 'banner' }, [icon('scanner', 22), el('b', { text: t('supply.scanMode') }), el('button', { class: 'btn btn--small', type: 'button', onclick: () => { ui.supplyScan = null; render(); }, text: t('supply.stopScan') })]),
     table([t('supply.col.supply'), t('supply.col.orders'), t('supply.col.scanned'), t('orders.col.status'), ''], supplies.map((x) => [
-      `${x.marketplace === 'wb' ? 'WB' : 'Ozon'} ${x.externalId || x.id.slice(-6)}`,
+      `${mpLabel(x.marketplace)} ${x.externalId || x.id.slice(-6)}`,
       String(x.orders.length),
       `${x.scanned.length} / ${x.orders.length}`,
       statusTag(x.status),
@@ -1997,17 +2003,15 @@ function renderIntegrations() {
   return [
     el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.integrations') })]),
     !epwa && el('p', { class: 'banner banner--bad', text: t('integrations.needPier') }),
-    el('section', { class: 'box' }, [
-      el('h3', { text: 'Wildberries' }), toggle({ obj: cfg.integrations.wb, key: 'enabled' }, t('integrations.enabled')),
-      can('integrations') && session.user.role !== 'signer' && secretField(t('integrations.wbToken'), 'wb-token', '••••••••'),
-      el('p', { class: 'muted', text: t(`integrations.state.${st.integrations.wb || 'unknown'}`) }),
-    ]),
-    el('section', { class: 'box' }, [
-      el('h3', { text: 'Ozon' }), toggle({ obj: cfg.integrations.ozon, key: 'enabled' }, t('integrations.enabled')),
-      field('Client-Id', el('input', { value: cfg.integrations.ozon.clientId, onchange: async (e) => { cfg.integrations.ozon.clientId = e.target.value.trim(); await saveConfig(); } })),
-      secretField('Api-Key', 'ozon-key', '••••••••'),
-      el('p', { class: 'muted', text: t(`integrations.state.${st.integrations.ozon || 'unknown'}`) }),
-    ]),
+    ...MARKETPLACES.map((m) => el('section', { class: 'box' }, [
+      el('h3', { text: mpName(m.id, t.lang) }), toggle({ obj: integ(m.id), key: 'enabled' }, t('integrations.enabled')),
+      ...m.fields.map((f) => {
+        const label = f.label.includes('.') ? t(f.label) : f.label;
+        if (f.secret) return can('integrations') && session.user.role !== 'signer' && secretField(label, f.secret, '••••••••');
+        return field(label, el('input', { value: integ(m.id)[f.key] || '', inputmode: f.inputmode, onchange: async (e) => { integ(m.id)[f.key] = e.target.value.trim(); await saveConfig(); } }));
+      }),
+      el('p', { class: 'muted', text: t(`integrations.state.${st.integrations[m.id] || 'unknown'}`) }),
+    ])),
     el('section', { class: 'box' }, [
       el('h3', { text: t('integrations.gismt') }), toggle({ obj: cfg.integrations.gismt, key: 'enabled' }, t('integrations.enabled')),
       field(t('integrations.env'), el('select', { onchange: async (e) => { cfg.integrations.gismt.env = e.target.value; await saveConfig(); } }, ['production', 'sandbox'].map((v) => el('option', { value: v, selected: cfg.integrations.gismt.env === v, text: t(`integrations.env.${v}`) })))),
@@ -2020,7 +2024,7 @@ function renderIntegrations() {
 
 async function coordinatorReload() {
   for (const [id, a] of Object.entries(buildIntegrations())) coordinator.setIntegration(id, a);
-  for (const id of ['wb', 'ozon']) if (!cfg.integrations[id].enabled) coordinator.setIntegration(id, null);
+  for (const m of MARKETPLACES) if (!integ(m.id).enabled) coordinator.setIntegration(m.id, null);
   coordinator.setKizChecker(await buildKizChecker());
   render();
 }
@@ -2396,7 +2400,7 @@ function renderEmulator() {
       el('h4', { text: t('emu.products') }),
       el('div', { class: 'chips' }, DEMO_PRODUCTS.map((p) => btn(`${productLabel(p)}${p.marked ? ' · Ⓜ' : ''}`, p.barcode))),
       el('h4', { text: t('emu.stickers') }),
-      el('div', { class: 'chips' }, stickers.length ? stickers.map((o) => btn(`${o.marketplace === 'wb' ? 'WB' : 'Ozon'} ${o.externalId}`, o.sticker.code)) : el('span', { class: 'muted', text: t('emu.noStickers') })),
+      el('div', { class: 'chips' }, stickers.length ? stickers.map((o) => btn(`${mpLabel(o.marketplace)} ${o.externalId}`, o.sticker.code)) : el('span', { class: 'muted', text: t('emu.noStickers') })),
       el('h4', { text: t('emu.service') }),
       el('div', { class: 'chips' }, [...['REPRINT', 'SUSPEND', 'END_SHIFT', 'LOGOUT', 'NEXT_WORKFLOW'].map((n) => cmd(n)), ...cfg.users.map(card)]),
       el('h4', { text: t('emu.hardware') }),

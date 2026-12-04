@@ -4,6 +4,7 @@
 // процесс проходит без токенов площадок и без оборудования (ТЗ 3.6, этап 2).
 
 import { GS } from './gs1.js';
+import { marketplace, mpName } from './marketplaces.js';
 
 function checkDigit(body) {
   let sum = 0;
@@ -58,10 +59,12 @@ function orderSeed(now) {
     { mp: 'ozon', externalId: '0123456789-0003-1', createdAt: ago(140), shipBy: h(7), items: [{ barcode: P[3].barcode, qty: 1 }] },
     { mp: 'ozon', externalId: '0123456789-0004-1', createdAt: ago(130), shipBy: h(7), items: [{ barcode: P[5].barcode, qty: 1 }] },
     { mp: 'ozon', externalId: '0123456789-0005-1', createdAt: ago(120), shipBy: h(9), items: [{ barcode: P[2].barcode, qty: 1 }, { barcode: P[6].barcode, qty: 1 }] },
+    { mp: 'ym', externalId: '51834120', createdAt: ago(110), shipBy: h(9), items: [{ barcode: P[4].barcode, qty: 1 }] },
+    { mp: 'ym', externalId: '51834121', createdAt: ago(100), shipBy: h(10), items: [{ barcode: P[1].barcode, qty: 1 }, { barcode: P[2].barcode, qty: 1 }] },
   ];
 }
 
-/** Код на стикере: у WB — свой код задания, у Ozon — номер отправления. */
+/** Код на стикере: у WB — свой код задания, у Ozon и Маркета — номер отправления (заказа). */
 const stickerCode = (o) => (o.mp === 'wb' ? `*${o.externalId.slice(-8)}` : o.externalId.replace(/-/g, ''));
 
 /**
@@ -81,7 +84,7 @@ export function demoMarketplace(id, { now = Date.now(), seed = orderSeed(now) } 
   });
   return {
     id,
-    name: id === 'wb' ? 'Wildberries' : 'Ozon',
+    name: mpName(id, 'ru'),
     demo: true,
     calls,
     cancel(externalId) { cancelled.add(externalId); },
@@ -95,7 +98,7 @@ export function demoMarketplace(id, { now = Date.now(), seed = orderSeed(now) } 
         const code = stickerCode(o);
         return {
           externalId: o.externalId, format: 'model', version: 1, code,
-          model: { marketplace: id, title: id === 'wb' ? 'WILDBERRIES' : 'OZON', lines: [o.externalId, `${o.items.reduce((n, it) => n + it.qty, 0)} шт.`], code },
+          model: { marketplace: id, title: marketplace(id)?.sticker || id.toUpperCase(), lines: [o.externalId, `${o.items.reduce((n, it) => n + it.qty, 0)} шт.`], code },
         };
       });
     },

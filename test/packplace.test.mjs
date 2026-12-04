@@ -1004,3 +1004,63 @@ test('100 power cuts at random moments, torn last write included: no confirmed s
     if (printedBefore && last && lastSnapshot(onDisk, last.instance)?.state === 'print_label') assert.equal(after.state, 'verify_label', `run ${run}`);
   }
 });
+
+// Яндекс Маркет: адаптер на подставном HTTP — только новые методы заказов
+// (POST /v1/businesses/{id}/orders), маркировка раскладкой по коробкам.
+test('yandex market adapter: business orders, CIS through boxes, READY_TO_SHIP, reconcile', async () => {
+  const { yandexMarket } = await import('../src/packplace/yandexmarket.js');
+  const calls = [];
+  const order = (over = {}) => ({
+    orderId: 51834120, campaignId: 777, status: 'PROCESSING', substatus: 'STARTED', creationDate: '2026-12-04T10:00:00+03:00',
+    items: [
+      { id: 11, offerId: 'TEE-BLK-M', offerName: 'Футболка', count: 2, requiredInstanceTypes: ['CIS'] },
+      { id: 12, offerId: 'MUG-01', offerName: 'Кружка', count: 1 },
+    ],
+    delivery: { warehouseId: 'MSK-1', shipment: { shipmentDate: '2026-12-05' } },
+    ...over,
+  });
+  let current = order();
+  const http = async (url, opts = {}) => {
+    calls.push({ url: url.replace('https://api.partner.market.yandex.ru', ''), method: opts.method || 'GET', body: opts.body, key: opts.headers?.['Api-Key'] });
+    if (url.endsWith('/v2/campaigns/777')) return { campaign: { business: { id: 42 } } };
+    if (url.includes('/offer-mappings')) return { result: { offerMappings: [{ offer: { offerId: 'TEE-BLK-M', barcodes: ['4601234567890'], pictures: ['https://x/tee.jpg'] } }] } };
+    if (url.includes('/v1/businesses/42/orders')) return { orders: [current] };
+    return {};
+  };
+  const ym = yandexMarket({ campaignId: '777', apiKey: 'K', http });
+  const [o] = await ym.fetchNewOrders();
+  assert.equal(o.externalId, '51834120');
+  assert.equal(o.shipBy, '2026-12-05');
+  assert.equal(o.warehouse, 'MSK-1');
+  assert.deepEqual(o.items, [{ barcode: '4601234567890', qty: 2 }, { barcode: 'MUG-01', qty: 1 }]);
+  assert.equal(o.products[0].marked, true);
+  assert.equal(o.products[1].marked, false);
+  const list = calls.find((c) => c.url.startsWith('/v1/businesses/42/orders'));
+  assert.equal(list.method, 'POST');
+  assert.deepEqual(list.body, { campaignIds: [777], fake: false, statuses: ['PROCESSING'], substatuses: ['STARTED'] });
+  assert.ok(calls.every((c) => c.key === 'K'));
+  assert.ok(!calls.some((c) => /\/v2\/campaigns\/777\/orders(\?|$)/.test(c.url)), 'устаревший список заказов не зовётся');
+
+  const assembled = { externalId: '51834120', items: o.items.map((it, i) => ({ ...it, product: o.products[i] })) };
+  calls.length = 0;
+  await ym.perform('mp.attachKiz', { cis: ['010460123456789021AAA', '010460123456789021BBB'] }, { order: assembled });
+  assert.equal(calls[0].url, '/v2/campaigns/777/orders/51834120/boxes');
+  assert.equal(calls[0].method, 'PUT');
+  assert.deepEqual(calls[0].body, { boxes: [{ items: [
+    { id: 11, fullCount: 2, instances: [{ cis: '010460123456789021AAA' }, { cis: '010460123456789021BBB' }] },
+    { id: 12, fullCount: 1 },
+  ] }] });
+  calls.length = 0;
+  await ym.perform('mp.assembled', {}, { order: assembled });
+  assert.deepEqual(calls.map((c) => c.url), ['/v2/campaigns/777/orders/51834120/status'], 'с маркировкой раскладка уже задана');
+  assert.deepEqual(calls[0].body, { order: { status: 'PROCESSING', substatus: 'READY_TO_SHIP' } });
+
+  current = order({ items: [{ ...order().items[0], instances: [{ cis: '010460123456789021AAA' }, { cis: '010460123456789021BBB' }] }, order().items[1]] });
+  assert.equal(await ym.reconcile('mp.attachKiz', { cis: ['010460123456789021AAA', '010460123456789021BBB'] }, { order: assembled }), 'completed');
+  assert.equal(await ym.reconcile('mp.assembled', {}, { order: assembled }), 'failed');
+  current = order({ substatus: 'READY_TO_SHIP' });
+  assert.equal(await ym.reconcile('mp.assembled', {}, { order: assembled }), 'completed');
+  current = order({ status: 'CANCELLED', substatus: 'USER_CHANGED_MIND' });
+  assert.deepEqual(await ym.orderStatuses([{ externalId: '51834120' }]), [{ externalId: '51834120', cancelled: true, status: 'USER_CHANGED_MIND' }]);
+  assert.deepEqual(await ym.perform('mp.closeSupply', {}, { order: assembled }), { note: 'ym.supplyByAct' });
+});
