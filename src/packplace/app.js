@@ -134,7 +134,9 @@ function toast(text) {
 }
 
 // ---------- Состояние рабочего места ----------
-const store = epwa ? pierStore(epwa) : DEMO ? memoryStore() : idbStore();
+// Демо живёт только в памяти — и в Pier тоже: иначе один заход в демо навсегда
+// подменял бы настоящее место демо-местом.
+const store = DEMO ? memoryStore() : epwa ? pierStore(epwa) : idbStore();
 let cfg = null;              // конфигурация организации и места (документ 'config')
 let orgKey = null;           // ключ организации для служебных штрихкодов
 let coordinator = null;
@@ -188,18 +190,18 @@ async function saveConfig() { await store.put('config', cfg); }
 // интерфейс честно говорит, что это только для пробы.
 const secrets = {
   async get(key) {
-    if (epwa?.secrets) { try { return await epwa.secrets.get(key); } catch { return null; } }
     if (DEMO) return memorySecrets.get(key) ?? null;
+    if (epwa?.secrets) { try { return await epwa.secrets.get(key); } catch { return null; } }
     return localStorage.getItem(`packplace.secret.${key}`);
   },
   async set(key, value) {
-    if (epwa?.secrets) return epwa.secrets.set(key, value);
     if (DEMO) return memorySecrets.set(key, value);
+    if (epwa?.secrets) return epwa.secrets.set(key, value);
     localStorage.setItem(`packplace.secret.${key}`, value);
   },
   async delete(key) {
-    if (epwa?.secrets) return epwa.secrets.delete(key);
     if (DEMO) return memorySecrets.delete(key);
+    if (epwa?.secrets) return epwa.secrets.delete(key);
     localStorage.removeItem(`packplace.secret.${key}`);
   },
 };
@@ -209,6 +211,13 @@ const memorySecrets = new Map();
 async function boot() {
   setLanguage(deviceLang);
   cfg = await store.get('config');
+  // Демо-место, сохранённое прежними версиями в Pier: это не место склада — убираем
+  // его вместе с демо-ключами, и открывается первый запуск.
+  if (!DEMO && cfg?.demo) {
+    await store.clear();
+    for (const key of ['org-key', 'gismt-session']) { try { await secrets.delete(key); } catch { /* нет — и ладно */ } }
+    cfg = null;
+  }
   if (DEMO && !cfg) cfg = await demoConfig();
   if (!cfg) { view = 'setup'; render(); return; }
   orgKey = await secrets.get('org-key');
@@ -1180,6 +1189,7 @@ function renderLogin() {
           el('li', {}, [el('b', { text: t('guide.2.title') }), el('span', { text: t('guide.2.text') })]),
           el('li', {}, [el('b', { text: t('guide.3.title') }), el('span', { text: t('guide.3.text') })]),
         ]),
+        cfg.demo && el('a', { class: 'btn', href: location.pathname, text: t('guide.leave') }),
       ]),
       el('section', { class: 'login__who' }, [
         el('h2', { text: ui.pinUser ? t('login.pinFor', { name: ui.pinUser.name }) : t('login.who') }),

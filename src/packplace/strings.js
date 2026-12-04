@@ -684,6 +684,7 @@ const en = {
   'guide.2.text': "The virtual scanner always offers what the station expects now.",
   'guide.3.title': "Make mistakes on purpose.",
   'guide.3.text': "Scan the wrong item or another order’s label and watch the station stop you.",
+  'guide.leave': 'Leave the demo and set up your station',
   'emu.mistakesHint': "The station must refuse each of these.",
   'tabgroup.gismt': "Chestny ZNAK",
 };
@@ -1369,6 +1370,7 @@ const ru = {
   'guide.2.text': "Виртуальный сканер всегда предлагает то, чего место ждёт сейчас.",
   'guide.3.title': "Ошибайтесь нарочно.",
   'guide.3.text': "Отсканируйте не тот товар или чужой стикер и посмотрите, как место вас остановит.",
+  'guide.leave': 'Выйти из демо и настроить своё место',
   'emu.mistakesHint': "Каждый из этих сканов место должно отклонить.",
   'tabgroup.gismt': "Честный знак",
 };

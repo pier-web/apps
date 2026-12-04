@@ -41,6 +41,7 @@ export function memoryStore(initial = {}) {
     },
     async read(stream) { return parseLog((logs.get(stream) || []).join('\n')); },
     async streams(prefix = '') { return [...logs.keys()].filter((k) => k.startsWith(prefix)).sort(); },
+    async clear() { docs.clear(); logs.clear(); },
     /** Тесты: правка записи «на диске» в обход журнала. */
     tamper(stream, index, patch) {
       const lines = logs.get(stream);
@@ -96,6 +97,12 @@ export function pierStore(epwa, root = 'packplace') {
       const items = await epwa.fs.list(d, root);
       return items.map((i) => i.name).filter((n) => n.endsWith('.jsonl')).map((n) => n.slice(0, -6)).filter((n) => n.startsWith(prefix.replace(/[^\w.-]/g, '_'))).sort();
     },
+    /** Убрать всё место: файл за файлом — удаление папки целиком мост не обещает. */
+    async clear() {
+      const d = await dir();
+      if (!(await epwa.fs.exists(d, root))) return;
+      for (const item of await epwa.fs.list(d, root)) await epwa.fs.remove(d, `${root}/${item.name}`, { trash: false });
+    },
   };
 }
 
@@ -140,5 +147,6 @@ export function idbStore(name = 'packplace') {
       const all = await tx(['log'], 'readonly', (t) => req(t.objectStore('log').getAll()));
       return [...new Set((all || []).map((r) => r.stream))].filter((s) => s.startsWith(prefix)).sort();
     },
+    async clear() { await tx(['docs', 'log'], 'readwrite', (t) => { t.objectStore('docs').clear(); t.objectStore('log').clear(); }); },
   };
 }
