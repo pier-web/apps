@@ -322,3 +322,4 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 84px; }
 .regcode__code { font: 700 40px/1 var(--mono); letter-spacing: 0.08em; }
 
 .counter--wf b { font-size: 22px; line-height: 34px; color: var(--brand); }
+.docbody { margin: 10px 0 0; padding: 12px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--edge); font: 12.5px/1.5 var(--mono); max-block-size: 260px; overflow: auto; }

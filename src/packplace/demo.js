@@ -138,3 +138,20 @@ export function demoKizChecker(list = demoKiz()) {
 export function demoStickerCode(externalId, mp) {
   return stickerCode({ externalId, mp });
 }
+
+/** Демо-отправка документов в ГИС МТ: принимает подписанное, через пару секунд — «принят». */
+export function demoDocumentSender({ now = () => Date.now() } = {}) {
+  const docs = new Map();
+  return {
+    async send({ id, signature }) {
+      if (!signature) throw Object.assign(new Error('gismt.badSignature'), { code: 'gismt.badSignature', definite: true });
+      const gisId = `demo-${id}`;
+      if (!docs.has(gisId)) docs.set(gisId, now());
+      return { gisId };
+    },
+    async status(gisId) {
+      if (!docs.has(gisId)) return 'notFound';
+      return now() - docs.get(gisId) > 2000 ? 'accepted' : 'processing';
+    },
+  };
+}

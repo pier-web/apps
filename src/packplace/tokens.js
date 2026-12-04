@@ -22,6 +22,10 @@ export const COMMANDS = {
   RESOLVE: { code: 'RSV', supervisor: true },
   NEXT_WORKFLOW: { code: 'NWF' },
   LOGOUT: { code: 'OUT' },
+  // Возвраты (ТЗ 6.7): состояние товара служебными штрихкодами.
+  GOOD: { code: 'GOD' },
+  DEFECT: { code: 'DEF' },
+  WRONG_ITEM: { code: 'WRG' },
 };
 const BY_CODE = Object.fromEntries(Object.entries(COMMANDS).map(([name, c]) => [c.code, name]));
 

@@ -50,3 +50,39 @@ export function kizChecker({ http, base = GISMT.production, token, inn }) {
     },
   };
 }
+
+/**
+ * Отправка документов в ГИС МТ (ТЗ 6.5): тело документа и откреплённая подпись
+ * подписанта. Ключ идемпотентности — идентификатор документа; повторная
+ * отправка — только после запроса статуса предыдущей (coordinator.runDocumentTask).
+ * pg — товарная группа (lp — лёгкая промышленность, shoes — обувь…).
+ */
+export function documentSender({ http, base = GISMT.production, token, pg = 'lp' }) {
+  const auth = () => {
+    const bearer = token();
+    if (!bearer) throw Object.assign(new Error('gismt.noToken'), { code: 'gismt.noToken' });
+    return { Authorization: `Bearer ${bearer}` };
+  };
+  const b64 = (text) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+  return {
+    async send({ type, content, signature }) {
+      const id = await http(`${base}/api/v3/true-api/lk/documents/create?pg=${encodeURIComponent(pg)}`, {
+        method: 'POST', as: 'text', headers: auth(),
+        body: { document_format: 'MANUAL', product_document: b64(content), type, signature },
+      });
+      return { gisId: String(id).trim().replace(/^"|"$/g, '') };
+    },
+    async status(gisId) {
+      try {
+        const r = await http(`${base}/api/v4/true-api/doc/${encodeURIComponent(gisId)}/info?pg=${encodeURIComponent(pg)}`, { headers: auth() });
+        const st = (Array.isArray(r) ? r[0] : r)?.status;
+        if (st === 'CHECKED_OK') return 'accepted';
+        if (st === 'CHECKED_NOT_OK' || st === 'PROCESSING_ERROR' || st === 'CANCELLED') return 'rejected';
+        return 'processing';
+      } catch (error) {
+        if (error?.status === 404) return 'notFound';
+        throw error;
+      }
+    },
+  };
+}

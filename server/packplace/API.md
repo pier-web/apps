@@ -43,7 +43,9 @@
 | --- | --- | --- | --- |
 | POST | `/v1/orgs` | `{name, inn, adminName}` | `{orgId, adminToken, signingKey}` — только локальный вариант и первичная настройка облака |
 | POST | `/v1/registration-codes` (админ) | `{}` | `{code, qr, expiresAt}` — код 6 цифр, 15 минут, одноразовый |
-| POST | `/v1/register` | `{code, name}` | `{workstationId, token, orgId, org: {id, name, inn, settings}}` |
+| POST | `/v1/register` | `{code, name}` | `{workstationId, token, orgId, org: {id, name, inn, lang, languages, settings}, orgKey}` — `orgKey` (hex) — ключ HMAC служебных штрихкодов и пропусков (`src/packplace/tokens.js`): место проверяет их само, в том числе без связи |
+| GET | `/v1/users` | — | `[{id, name, role, lang, pin: {salt, hash}, cardVersion}]` — люди организации для входа на месте (PIN — PBKDF2, как `hashPin` в `tokens.js`); место кеширует список, чтобы вход работал без связи |
+| PUT | `/v1/users/{id}` (админ) | `{name, role, lang, pin?, cardVersion}` | человек; `pin` — уже хеш `{salt, hash}`, открытый PIN на сервер не уходит |
 | GET | `/v1/workstations` (админ) | — | `[{id, name, registeredAt, lastSeen, revoked}]` |
 | POST | `/v1/workstations/{id}/revoke` (админ) | `{}` | `{ok}` — аренды места снимаются (как `revokeWorkstation`) |
 | PATCH | `/v1/workstations/me` | `{accepts, warehouse, name}` | рабочее место |
@@ -54,7 +56,7 @@
 | --- | --- | --- | --- |
 | POST | `/v1/leases/match` | `{barcode, instanceId, accepts, warehouse}` | `LeaseResult` |
 | POST | `/v1/leases/next` | `{instanceId, accepts, warehouse}` | `LeaseResult` — режим «от задания» (ТЗ 6.3): координатор сам выбирает заказ по тем же правилам приоритета, но без товара на входе |
-| POST | `/v1/leases/batch` | `{count, accepts, warehouse}` | `{leases: LeaseResult[], stickers: Sticker[]}` — пакет аренд для работы без связи (ТЗ 6.2) |
+| POST | `/v1/leases/batch` | `{count, accepts, warehouse, ttlMs}` | `{leases: LeaseResult[], stickers: (Sticker & {orderId})[]}` — пакет аренд для работы без связи (ТЗ 6.2): заказы по тем же правилам приоритета без товара на входе, `units` пуст, TTL — `ttlMs` (по умолчанию 2 ч, от 10 мин до 4 ч), иначе 30 минут без связи не пережить |
 | POST | `/v1/leases/{leaseId}/renew` | `{}` | `{expiresAt}` |
 | POST | `/v1/leases/{leaseId}/release` | `{orderId, reason}` | `{ok}` |
 | POST | `/v1/orders/{orderId}/items` | `{leaseId, barcode, op}` | `LeaseResult` |
@@ -64,7 +66,9 @@
 | GET | `/v1/orders/{orderId}` | — | `OrderView` |
 | GET | `/v1/orders/{orderId}/sticker` | — | `Sticker` |
 | GET | `/v1/labels/{code}` | — | `{orderId}` или 404 — стикер ли это (приём скана) |
-| POST | `/v1/sync` | `{events: JournalRecord[]}` | `{accepted, conflicts: [{orderId, code}]}` — события, накопленные офлайн (ТЗ 8.2), с дедупликацией по `event.id`; конфликт (заказ отменён, пока место было без связи) — к старшему |
+| POST | `/v1/sync` | `{events: JournalRecord[]}` | `{accepted, conflicts: [{orderId, code}]}` — события, накопленные офлайн (ТЗ 8.2), с дедупликацией по `event.id` |
+
+После восстановления связи клиент (`src/packplace/remote.js`) повторяет накопленные шаги теми же вызовами `/items`, `/kiz`, `/sticker-printed`, `/complete`, `/release` с теми же `op` — поэтому идемпотентность по `op` обязательна для всех них (повтор `/complete` по уже завершённой этой арендой сборке — тот же ответ, не ошибка). Бизнес-отказ повтора (заказ отменён, пока место было без связи) клиент показывает старшему как конфликт. Первый экземпляр заказа из пакета передаётся тем же `/items` с `op = <instanceId>:adopt`.
 
 ```ts
 LeaseResult = { orderId, leaseId, expiresAt, stickerCode, labelVersion, needsKiz, complete, multi, order: OrderView }
@@ -78,13 +82,39 @@ Sticker     = { externalId, format: 'zpl'|'png'|'svg'|'pdf'|'model', data?, mode
 
 | Метод | Путь | Ответ |
 | --- | --- | --- |
-| GET | `/v1/state` | `{orders, leases, marking, supplies, outbox, products, counters, status}` — та же форма, что `coordinator.state` + `coordinator.status` |
+| GET | `/v1/state` | `{org, orders, leases, marking, supplies, outbox, products, counters, heads, workstations, status}` — та же форма, что `coordinator.state`, плюс `status` (как `coordinator.status`: `integrations`, `kiz`) и `heads` по сменам этого места: `{[shift]: {hash, count}}` |
 | POST | `/v1/orders/{orderId}/review` `{action: 'return'\|'ack'}` | `{ok}` |
 | POST | `/v1/marking/{kizId}/decision` `{decision: 'writeOff'\|'release'}` | `{ok}` |
 | POST | `/v1/supplies` `{marketplace}` | `Supply` |
 | POST | `/v1/supplies/{id}/scan` `{code}` | `{orderId, scanned, total}` |
 | POST | `/v1/supplies/{id}/close` | `Supply` |
 | POST | `/v1/sync-now` | `{ok}` — опросить площадки сейчас |
+
+## Возвраты (ТЗ 6.7)
+
+Эталон — `openReturn`, `returnItem`, `returnKiz`, `returnCondition`, `closeReturn`, `resolveReturn` в `coordinator.js`.
+
+| Метод | Путь | Тело | Ответ |
+| --- | --- | --- | --- |
+| POST | `/v1/returns` | `{code, instanceId}` — стикер отправления | `ReturnView` (идемпотентно по `instanceId`) |
+| POST | `/v1/returns/{id}/items` | `{barcode, op}` | `ReturnView` — товар не из заказа принимается с пометкой `inOrder: false` |
+| POST | `/v1/returns/{id}/kiz` | `{kizId, cis, gtin, raw, op}` | `ReturnView` — `kizMatches`: этот ли код уходил в заказе |
+| POST | `/v1/returns/{id}/condition` | `{condition: 'good'\|'defect'\|'wrongItem', op}` | `ReturnView`; все позиции оценены → `quarantine` |
+| POST | `/v1/returns/{id}/close` | `{}` | `{ok}` |
+| POST | `/v1/returns/{id}/resolve` (старший) | `{index, decision: 'restock'\|'writeOff'}` | `{ok}` — `restock` только для `good` и с проверкой КИЗ в ГИС МТ; для маркированного создаёт документ `LP_RETURN` |
+
+```ts
+ReturnView = { returnId, orderId, externalId, marketplace, status, items: [{barcode, inOrder, cis, kizId, kizMatches, condition, decision?, product}],
+               expected: [{barcode, qty, product}], needsKiz, needsCondition }
+```
+
+## Документы ГИС МТ (ТЗ 6.5)
+
+| Метод | Путь | Тело / ответ |
+| --- | --- | --- |
+| GET | `/v1/documents` | `[{id, type, status, createdAt, cises, title}]` — статусы: `draft`, `signed`, `sending`, `sent`, `unknown`, `accepted`, `rejected`, `failed` |
+| GET | `/v1/documents/{id}/content` | `{content}` — ровно те байты (UTF-8), которые подписывает подписант и которые уйдут в ГИС МТ |
+| POST | `/v1/documents/{id}/sign` (подписант) | `{signature, content}` → `{ok}`; подпись откреплённая CAdES-BES на месте подписанта; сервер отправляет документ токеном ГИС МТ, ключ идемпотентности — `id`, повтор — только после запроса статуса |
 
 ## Честный знак (ТЗ 6.5)
 
@@ -130,9 +160,9 @@ Sticker     = { externalId, format: 'zpl'|'png'|'svg'|'pdf'|'model', data?, mode
 | GET | `/v1/license` | `{license, signature}` — `license = {orgId, seats, validUntil, graceDays, issuedAt}`, Ed25519 ключом издателя |
 | POST | `/v1/license/activate` | `{ok, active, seats}` — место занимает лицензию на смену; превышение — `license.seatsExceeded`; истёкшая — новые смены не открываются (`license.expired`), начатая сборка не прерывается |
 
-## События (SSE)
+## События
 
-`GET /v1/events` (`text/event-stream`, повторное подключение с `Last-Event-ID`):
+`GET /v1/events` (`text/event-stream`, повторное подключение с `Last-Event-ID`) и тот же поток опросом: `GET /v1/events?after=<id>` → `[{id, type, data}]` (в Pier запросы идут через `epwa.net.fetch`, где потокового SSE нет; клиент опрашивает раз в несколько секунд). `id` — возрастающее число в пределах организации:
 
 | event | data |
 | --- | --- |

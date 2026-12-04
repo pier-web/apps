@@ -41,6 +41,8 @@ function emptyState() {
     workstations: {},
     registrations: {},
     counters: { assembled: 0 },
+    returns: {},      // id → возврат (ТЗ 6.7)
+    documents: {},    // id → документ ГИС МТ на подпись и отправку
   };
 }
 
@@ -88,6 +90,7 @@ export async function openCoordinator(o) {
   const clock = o.clock || { now: () => Date.now() };
   const integrations = o.integrations || {};
   let kizChecker = o.kizChecker || null;
+  let documentSender = o.documentSender || null;
   let state = (await o.store.get('coordinator')) || emptyState();
   for (const [k, v] of Object.entries(emptyState())) if (state[k] == null) state[k] = v;
   const listeners = new Set();
@@ -436,6 +439,143 @@ export async function openCoordinator(o) {
     return mutate((s) => expireIn(s));
   }
 
+  // ---------- Возвраты (ТЗ 6.7) ----------
+
+  /** Скан стикера возвращённого отправления → открытый возврат по исходному заказу. */
+  async function openReturn({ code, workstation, instanceId }) {
+    return mutate((s) => {
+      const existing = Object.values(s.returns).find((r) => r.instanceId === instanceId && r.status === 'open');
+      if (existing) return returnView(s, existing);
+      const order = Object.values(s.orders).find((x) => x.sticker?.code === code);
+      if (!order) throw new CoordError('return.unknownParcel', { code });
+      if (!['assembled', 'in_supply', 'shipped', 'cancelled'].includes(order.status)) throw new CoordError('return.notShipped');
+      const ret = { id: ulid(now()), orderId: order.id, workstation, instanceId, status: 'open', items: [], at: now(), ops: [] };
+      s.returns[ret.id] = ret;
+      return returnView(s, ret);
+    });
+  }
+
+  function returnView(s, ret) {
+    const order = s.orders[ret.orderId];
+    const pendingKiz = ret.items.some((it) => s.products[it.barcode]?.marked && !it.cis && !it.condition);
+    const pendingCondition = ret.items.some((it) => !it.condition);
+    return {
+      returnId: ret.id, orderId: ret.orderId, externalId: order?.externalId, marketplace: order?.marketplace, status: ret.status,
+      items: ret.items.map((it) => ({ ...it, product: s.products[it.barcode] || null })),
+      expected: order?.items.map((it) => ({ barcode: it.barcode, qty: it.qty, product: s.products[it.barcode] || null })) || [],
+      needsKiz: pendingKiz, needsCondition: pendingCondition,
+    };
+  }
+
+  async function returnItem({ returnId, barcode, op }) {
+    return mutate((s) => {
+      const ret = s.returns[returnId];
+      if (!ret || ret.status !== 'open') throw new CoordError('return.notOpen');
+      if (op && ret.ops.includes(op)) return returnView(s, ret);
+      // Сверка с исходным заказом: чужой товар принимается, но помечается (ТЗ 6.7).
+      const inOrder = s.orders[ret.orderId].items.some((it) => it.barcode === barcode);
+      ret.items.push({ barcode, inOrder, cis: null, kizId: null, kizMatches: null, condition: null });
+      if (op) ret.ops.push(op);
+      return returnView(s, ret);
+    });
+  }
+
+  async function returnKiz({ returnId, kizId, cis, gtin, raw, op }) {
+    return mutate((s) => {
+      const ret = s.returns[returnId];
+      if (!ret || ret.status !== 'open') throw new CoordError('return.notOpen');
+      if (op && ret.ops.includes(op)) return returnView(s, ret);
+      const item = ret.items.find((it) => !it.cis && !it.condition);
+      if (!item) throw new CoordError('kiz.notExpected');
+      if (s.products[item.barcode]?.gtin !== gtin) throw new CoordError('kiz.wrongGtin', { expected: s.products[item.barcode]?.gtin, got: gtin });
+      // Тот ли код уходил в этом заказе: подменённый экземпляр — отдельная пометка.
+      const shipped = s.orders[ret.orderId].units.some((u) => u.kizId && s.marking[u.kizId]?.cis === cis);
+      Object.assign(item, { cis, kizId, kizMatches: shipped, raw });
+      if (op) ret.ops.push(op);
+      return returnView(s, ret);
+    });
+  }
+
+  /** Состояние товара — служебными штрихкодами; дальше товар в карантине до решения старшего. */
+  async function returnCondition({ returnId, condition, op }) {
+    return mutate((s) => {
+      const ret = s.returns[returnId];
+      if (!ret || ret.status !== 'open') throw new CoordError('return.notOpen');
+      if (op && ret.ops.includes(op)) return returnView(s, ret);
+      const item = ret.items.find((it) => !it.condition);
+      if (!item) throw new CoordError('return.nothingToAssess');
+      item.condition = condition;
+      if (op) ret.ops.push(op);
+      if (ret.items.every((it) => it.condition)) ret.status = 'quarantine';
+      return returnView(s, ret);
+    });
+  }
+
+  async function closeReturn({ returnId }) {
+    return mutate((s) => {
+      const ret = s.returns[returnId];
+      if (ret && ret.status === 'open') ret.status = ret.items.length ? 'quarantine' : 'empty';
+      return { ok: true };
+    });
+  }
+
+  /**
+   * Решение старшего по позиции возврата. Возврат в оборот — только годный
+   * товар с проверенным КИЗ (статус в ГИС МТ, владелец); для маркированного —
+   * документ «Возврат в оборот» в очередь подписанта.
+   */
+  async function resolveReturn({ returnId, index, decision }) {
+    const ret = state.returns[returnId];
+    const item = ret?.items[index];
+    if (!item) throw new CoordError('return.unknown');
+    let check = null;
+    if (decision === 'restock') {
+      if (item.condition !== 'good') throw new CoordError('return.notGood');
+      if (item.cis) {
+        check = await checkKiz(item.cis, item.raw);
+        // Проданный код в обороте может быть «выбывшим» — для возврата годится и он, а чужой — нет.
+        if (check.status === 'foreignOwner') throw new CoordError('kiz.foreignOwner');
+      }
+    }
+    return mutate((s) => {
+      const r = s.returns[returnId];
+      const it = r.items[index];
+      it.decision = decision;
+      it.decidedAt = now();
+      if (decision === 'restock' && it.cis) {
+        const doc = { id: ulid(now()), type: 'LP_RETURN', status: 'draft', createdAt: now(), returnId, cises: [it.cis], title: { code: 'doc.LP_RETURN', params: { order: s.orders[r.orderId]?.externalId } } };
+        s.documents[doc.id] = doc;
+        it.documentId = doc.id;
+      }
+      if (r.items.every((x) => x.decision)) r.status = 'resolved';
+      return { ok: true };
+    });
+  }
+
+  // ---------- Документы ГИС МТ (ТЗ 6.5) ----------
+
+  /** Подписант приложил подпись — документ уходит в очередь отправки. */
+  async function signDocument({ documentId, signature, content, by }) {
+    return mutate((s) => {
+      const doc = s.documents[documentId];
+      if (!doc || doc.status !== 'draft') throw new CoordError('doc.notDraft');
+      Object.assign(doc, { status: 'signed', signature, content, signedBy: by, signedAt: now() });
+      // Ключ идемпотентности — идентификатор документа (ТЗ 3.4).
+      enqueue(s, { key: `doc:${doc.id}`, type: 'gismt.sendDocument', input: { documentId: doc.id } });
+      return { ok: true };
+    });
+  }
+
+  /** Содержимое документа для подписи: то, что видит подписант и что уйдёт в ГИС МТ. */
+  function documentContent(documentId) {
+    const doc = state.documents[documentId];
+    if (!doc) throw new CoordError('doc.unknown');
+    if (doc.type === 'LP_RETURN') {
+      return JSON.stringify({ trade_participant_inn: state.org.inn, return_type: 'RETAIL_RETURN', products: doc.cises.map((cis) => ({ ki: cis, paid: false })) });
+    }
+    return JSON.stringify(doc.body || {});
+  }
+
   // ---------- Отмены ----------
 
   async function cancelOrder(orderId, source = 'marketplace') {
@@ -522,6 +662,7 @@ export async function openCoordinator(o) {
     for (const task of due) {
       const order = task.input.orderId ? state.orders[task.input.orderId] : null;
       const supply = task.input.supplyId ? state.supplies[task.input.supplyId] : null;
+      if (task.type === 'gismt.sendDocument') { await runDocumentTask(task); continue; }
       const mp = integrations[order?.marketplace || supply?.marketplace];
       if (!mp) {
         await mutate((s) => { const t = s.outbox.find((x) => x.key === task.key); t.status = 'completed'; t.note = 'no-integration'; });
@@ -549,6 +690,32 @@ export async function openCoordinator(o) {
       }
     }
     return state.outbox.filter((t) => t.status !== 'completed').length;
+  }
+
+  /**
+   * Отправка документа в ГИС МТ: повторная отправка — только после запроса
+   * статуса предыдущей (ТЗ 6.5, 3.4), поэтому unknown сначала сверяется.
+   */
+  async function runDocumentTask(task) {
+    const doc = state.documents[task.input.documentId];
+    if (!documentSender || !doc) { await finishTask(task.key, 'failed', 'gismt.noSender'); return; }
+    if (task.status === 'unknown' && doc.gisId) {
+      let st;
+      try { st = await documentSender.status(doc.gisId); } catch { await finishTask(task.key, 'unknown', 'reconcile.unknown'); return; }
+      if (st === 'accepted' || st === 'rejected') {
+        await mutate((s) => { s.documents[doc.id].status = st; const t = s.outbox.find((x) => x.key === task.key); t.status = 'completed'; });
+        return;
+      }
+      if (st !== 'notFound') { await finishTask(task.key, 'unknown', 'doc.processing'); return; }
+    }
+    await mutate((s) => { const t = s.outbox.find((x) => x.key === task.key); t.status = 'executing'; t.attempts += 1; s.documents[doc.id].status = 'sending'; });
+    try {
+      const r = await documentSender.send({ id: doc.id, type: doc.type, content: doc.content, signature: doc.signature });
+      await mutate((s) => { Object.assign(s.documents[doc.id], { status: 'sent', gisId: r.gisId }); const t = s.outbox.find((x) => x.key === task.key); t.status = 'unknown'; t.nextAt = now() + 5000; });
+    } catch (error) {
+      await mutate((s) => { s.documents[doc.id].status = error?.definite ? 'failed' : 'unknown'; });
+      await finishTask(task.key, error?.definite ? 'failed' : 'unknown', error?.code || 'gismt.error');
+    }
   }
 
   function finishTask(key, st, code = null) {
@@ -664,6 +831,10 @@ export async function openCoordinator(o) {
     resolveReview, quarantineResolve, cancelOrder, sticker,
     // поставки
     createSupply, scanForSupply, closeSupply,
+    // возвраты и документы
+    openReturn, returnItem, returnKiz, returnCondition, closeReturn, resolveReturn, signDocument, documentContent,
+    returnOf: (id) => (state.returns[id] ? returnView(state, state.returns[id]) : null),
+    setDocumentSender(sender) { documentSender = sender; },
     // интеграции
     sync, runOutbox,
     // рабочие места

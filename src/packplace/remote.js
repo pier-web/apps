@@ -335,6 +335,9 @@ export async function openRemoteCoordinator(o) {
   // ---------- Консоль и прочее — прямо на сервер ----------
 
   const post = (path, body = {}) => call('POST', path, body);
+  const returns = new Map();
+  const docContent = new Map();
+  const rememberReturn = (view) => { returns.set(view.returnId, view); return view; };
   return {
     kind: 'remote',
     matchAndLease, leaseNext, addItem, attachKiz, markStickerPrinted, renew, complete, release,
@@ -344,6 +347,17 @@ export async function openRemoteCoordinator(o) {
     cancelOrder: async () => null, // отмены приходят от площадки через сервер
     sticker,
     createSupply: (marketplace) => post('/v1/supplies', { marketplace }),
+    openReturn: ({ code, instanceId }) => post('/v1/returns', { code, instanceId }).then(rememberReturn),
+    returnItem: ({ returnId, barcode, op }) => post(`/v1/returns/${encodeURIComponent(returnId)}/items`, { barcode, op }).then(rememberReturn),
+    returnKiz: ({ returnId, ...body }) => post(`/v1/returns/${encodeURIComponent(returnId)}/kiz`, body).then(rememberReturn),
+    returnCondition: ({ returnId, condition, op }) => post(`/v1/returns/${encodeURIComponent(returnId)}/condition`, { condition, op }).then(rememberReturn),
+    closeReturn: ({ returnId }) => post(`/v1/returns/${encodeURIComponent(returnId)}/close`),
+    resolveReturn: ({ returnId, index, decision }) => post(`/v1/returns/${encodeURIComponent(returnId)}/resolve`, { index, decision }),
+    returnOf: (id) => returns.get(id) || null,
+    /** Содержимое документа берётся заранее: подпись должна покрыть ровно эти байты. */
+    documentContent: (id) => docContent.get(id) ?? (call('GET', `/v1/documents/${encodeURIComponent(id)}/content`).then((r) => { docContent.set(id, r.content); emit({ type: 'changed' }); }), '{}'),
+    signDocument: ({ documentId, signature, content }) => post(`/v1/documents/${encodeURIComponent(documentId)}/sign`, { signature, content }),
+    setDocumentSender() {},
     scanForSupply: (supplyId, code) => post(`/v1/supplies/${encodeURIComponent(supplyId)}/scan`, { code }),
     closeSupply: (supplyId) => post(`/v1/supplies/${encodeURIComponent(supplyId)}/close`),
     sync: () => pollOnce().then(() => post('/v1/sync-now').catch(() => {})),

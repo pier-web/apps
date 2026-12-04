@@ -25,6 +25,7 @@ async function call(fn) {
 
 const op = (instance) => `${instance.id}:${instance.entry}`;
 
+
 export const guards = {
   /** Скан — товар, а не КИЗ, стикер или служебный код. */
   'scan.isProduct': ({ event }) => {
@@ -56,6 +57,8 @@ export const guards = {
     if (p.kind === 'label') return { ok: false, reason: 'scan.labelNotNow' };
     return { ok: false, reason: 'scan.notKiz' };
   },
+  'scan.isLabel': ({ event }) => (event.payload?.kind === 'label' ? true : { ok: false, reason: 'scan.notLabel' }),
+  'return.needsKiz': ({ result }) => !!result?.needsKiz,
   'failure.quarantine': ({ result }) => QUARANTINE.has(result?.code),
   'failure.leaseLost': ({ result }) => LEASE_LOST.has(result?.code),
   'failure.unavailable': ({ result }) => result?.code === 'kiz.checkUnavailable' || result?.code === 'timeout',
@@ -79,6 +82,18 @@ export const actions = {
   'order.leaseNext': (_input, { instance, env }) => call(() => env.coordinator.leaseNext({
     workstation: env.workstation.id, instanceId: instance.id, accepts: env.workstation.accepts || 'any', warehouse: env.workstation.warehouse || null,
   })),
+  // Возвраты (ТЗ 6.7).
+  'returns.open': ({ code }, { instance, env }) => call(() => env.coordinator.openReturn({ code, workstation: env.workstation.id, instanceId: instance.id })),
+  'returns.item': ({ returnId, barcode }, { instance, env }) => call(() => env.coordinator.returnItem({ returnId, barcode, op: op(instance) })),
+  'returns.kiz': async ({ returnId, kizId }, { instance, env }) => {
+    const code = await env.marking.get(kizId);
+    if (!code) throw new ActionError('kiz.unknown');
+    return call(() => env.coordinator.returnKiz({ returnId, kizId, cis: code.cis, gtin: code.gtin, raw: code.raw, op: op(instance) }));
+  },
+  'returns.good': ({ returnId }, { instance, env }) => call(() => env.coordinator.returnCondition({ returnId, condition: 'good', op: op(instance) })),
+  'returns.defect': ({ returnId }, { instance, env }) => call(() => env.coordinator.returnCondition({ returnId, condition: 'defect', op: op(instance) })),
+  'returns.wrong': ({ returnId }, { instance, env }) => call(() => env.coordinator.returnCondition({ returnId, condition: 'wrongItem', op: op(instance) })),
+  'returns.close': ({ returnId }, { env }) => call(() => env.coordinator.closeReturn({ returnId })),
   'order.addItem': ({ orderId, leaseId, barcode }, { instance, env }) => call(() => env.coordinator.addItem({ orderId, leaseId, barcode, op: op(instance) })),
   'kiz.attach': async ({ orderId, leaseId, kizId }, { instance, env }) => {
     const code = await env.marking.get(kizId);

@@ -744,3 +744,70 @@ test('licence: signed by the publisher; expiry, grace, offline check, other org'
   assert.equal(licenseState(null, { orgId: 'ACME01', now, createdAt: now - 86400000 }).state, 'trial');
   assert.equal(licenseState(null, { orgId: 'ACME01', now, createdAt: now - 40 * 86400000 }).state, 'none');
 });
+
+// ---------- Возвраты и документы ГИС МТ ----------
+
+test('return: parcel → item and KIZ checked against the order → condition → quarantine → back to stock with a signed document', async () => {
+  const { returnsFlow } = await import('../src/packplace/workflows.js');
+  const { demoDocumentSender } = await import('../src/packplace/demo.js');
+  assert.deepEqual(validateDefinition(returnsFlow, reg, { languages: ['ru', 'en'] }).errors, []);
+  const packer = await makeRig();
+  await packer.start();
+  await packer.scan(P(1).barcode);
+  await packer.scan(kizFor(1));
+  const orderId = packer.ctx.orderId;
+  await packer.scan(packer.stickerOf(orderId));
+  const ret = await makeRig({ workstation: 'WS2', shared: packer, definition: returnsFlow });
+  await ret.start();
+  await ret.scan(P(4).barcode);
+  assert.equal(ret.lastSignal().reason, 'scan.notLabel');
+  await ret.scan(packer.stickerOf(orderId));
+  assert.equal(ret.state, 'await_item');
+  await ret.scan(P(1).barcode);
+  assert.equal(ret.state, 'await_kiz');
+  await ret.scan(kizFor(1));
+  assert.equal(ret.state, 'await_condition');
+  await ret.scan(P(1).barcode);
+  assert.equal(ret.state, 'await_condition', 'condition only by service barcode');
+  await ret.command('GOOD');
+  assert.equal(ret.state, 'to_quarantine');
+  await ret.scan(packer.stickerOf(orderId));
+  assert.equal(ret.engine.instance.status, 'done');
+  const c = packer.coordinator;
+  const r = Object.values(c.state.returns)[0];
+  assert.equal(r.status, 'quarantine');
+  assert.equal(r.items[0].kizMatches, true);
+  assert.equal(r.items[0].condition, 'good');
+  await c.resolveReturn({ returnId: r.id, index: 0, decision: 'restock' });
+  const doc = Object.values(c.state.documents)[0];
+  assert.equal(doc.type, 'LP_RETURN');
+  assert.equal(doc.status, 'draft');
+  assert.match(c.documentContent(doc.id), /"ki":"01\d{14}21/);
+  c.setDocumentSender(demoDocumentSender({ now: packer.clock.now }));
+  await c.signDocument({ documentId: doc.id, signature: 'SIG', content: c.documentContent(doc.id), by: 'U5' });
+  await c.runOutbox();
+  assert.equal(c.state.documents[doc.id].status, 'sent');
+  packer.clock.advance(10000);
+  await c.runOutbox();
+  assert.equal(c.state.documents[doc.id].status, 'accepted');
+  await assert.rejects(() => c.signDocument({ documentId: doc.id, signature: 'X' }), { code: 'doc.notDraft' });
+});
+
+test('return: a swapped marking code is flagged; a defective item cannot go back to stock', async () => {
+  const { returnsFlow } = await import('../src/packplace/workflows.js');
+  const packer = await makeRig();
+  await packer.start();
+  await packer.scan(P(1).barcode);
+  await packer.scan(kizFor(1, 0));
+  const orderId = packer.ctx.orderId;
+  await packer.scan(packer.stickerOf(orderId));
+  const ret = await makeRig({ workstation: 'WS2', shared: packer, definition: returnsFlow });
+  await ret.start();
+  await ret.scan(packer.stickerOf(orderId));
+  await ret.scan(P(1).barcode);
+  await ret.scan(kizFor(1, 3));          // другой экземпляр, не тот, что уходил
+  await ret.command('DEFECT');
+  const r = Object.values(packer.coordinator.state.returns)[0];
+  assert.equal(r.items[0].kizMatches, false);
+  await assert.rejects(() => packer.coordinator.resolveReturn({ returnId: r.id, index: 0, decision: 'restock' }), { code: 'return.notGood' });
+});

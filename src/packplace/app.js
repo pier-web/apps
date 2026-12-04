@@ -27,11 +27,11 @@ import { hidPosScanner, serialScanner, keyboardScanner, emulatedScanner } from '
 import { systemQueuePrinter, networkPrinter, emulatedPrinter, toMono, mmToDots, calibrationLabel, compileLabel, DEFAULT_PRINTER } from './printer.js';
 import { svg as code128, modules as code128Modules } from './code128.js';
 import { displayMarking } from './gs1.js';
-import { demoMarketplace, demoKizChecker, demoKiz, DEMO_PRODUCTS } from './demo.js';
+import { demoMarketplace, demoKizChecker, demoKiz, demoDocumentSender, DEMO_PRODUCTS } from './demo.js';
 import { pierHttp } from './http.js';
 import { wildberries } from './wildberries.js';
 import { ozon } from './ozon.js';
-import { gismtAuth, kizChecker, GISMT } from './chestnyznak.js';
+import { gismtAuth, kizChecker, documentSender, GISMT } from './chestnyznak.js';
 import { gismtSession, pierSigner, demoSigner, demoGismtAuth, rankCertificates, describeCertificate } from './signer.js';
 import { launchApp, canInstallApp, PIER_DOWNLOAD_URL } from '../pier-launch.js';
 
@@ -225,6 +225,7 @@ async function boot() {
       s.org = { ...s.org, id: cfg.org.id, name: cfg.org.name, inn: cfg.org.inn, settings: { ...s.org.settings, ...cfg.org.settings } };
     });
     if (!coordinator.state.workstations[cfg.workstation.id]) await coordinator.registerWorkstation({ code: null, name: cfg.workstation.name, id: cfg.workstation.id });
+    coordinator.setDocumentSender(buildDocumentSender());
   }
   marking = await openMarking(store);
   coordinator.subscribe(onCoordinatorEvent);
@@ -321,6 +322,13 @@ async function buildKizChecker() {
   return kizChecker({ http: pierHttp(epwa), base, inn: cfg.org.inn, token: () => gismt.token() });
 }
 const demoChecker = demoKizChecker();
+
+/** Отправка подписанных документов в ГИС МТ — токеном подписанта (локальный вариант). */
+function buildDocumentSender() {
+  if (cfg.demo) return demoDocumentSender();
+  if (!epwa?.net) return null;
+  return documentSender({ http: pierHttp(epwa), base: GISMT[cfg.integrations.gismt.env] || GISMT.production, token: () => gismt.token(), pg: cfg.org.settings.productGroup || 'lp' });
+}
 let gismt = null;
 let signerImpl = null;
 /** Подпись: в демо — эмулятор сертификата, в Pier — epwa.sign (КриптоПро CSP, jex, система). */
@@ -392,7 +400,7 @@ function licenseNow() {
 const shiftStarted = () => journal.records().some((r) => r.kind === 'session' && r.action === 'login' && cfg.users.find((u) => u.id === r.user)?.role === 'operator');
 
 /** Процессы этого места (ТЗ 5.3): по умолчанию «от товара» и «от задания». */
-const stationWorkflows = () => (cfg.workstation.workflows?.length ? cfg.workstation.workflows : ['fbs-packing', 'fbs-by-task']).filter((id) => definitions.get(id));
+const stationWorkflows = () => (cfg.workstation.workflows?.length ? cfg.workstation.workflows : ['fbs-packing', 'fbs-by-task', 'returns']).filter((id) => definitions.get(id));
 
 function validate(def) {
   return validateDefinition(def, registry(workEnv()), { languages: cfg.org.languages });
@@ -1111,13 +1119,13 @@ const productColor = (p) => (t.lang === 'ru' ? p.color : p.colorEn || p.color);
 const productMeta = (p) => [productColor(p), p.size].filter((x) => x && x !== '—').join(' · ');
 
 // ----- Консоль -----
-const TABS = ['orders', 'marking', 'signature', 'supplies', 'journal', 'devices', 'sheet', 'users', 'integrations', 'settings'];
+const TABS = ['orders', 'returns', 'marking', 'signature', 'supplies', 'journal', 'devices', 'sheet', 'users', 'integrations', 'settings'];
 function renderConsole() {
-  const tabs = TABS.filter((tab) => can(tab === 'supplies' ? 'orders' : tab === 'marking' ? 'journal' : tab));
+  const tabs = TABS.filter((tab) => can(tab === 'supplies' || tab === 'returns' ? 'orders' : tab === 'marking' ? 'journal' : tab));
   const gs = gismt.status();
   if (!tabs.includes(consoleTab)) consoleTab = tabs[0] || 'journal';
   const body = {
-    orders: renderOrders, marking: renderMarking, signature: renderSignature, supplies: renderSupplies, journal: renderJournal, devices: renderDevices,
+    orders: renderOrders, returns: renderReturns, marking: renderMarking, signature: renderSignature, supplies: renderSupplies, journal: renderJournal, devices: renderDevices,
     sheet: renderSheet, users: renderUsers, integrations: renderIntegrations, settings: renderSettings,
   }[consoleTab];
   return el('div', { class: 'console' }, [
@@ -1175,6 +1183,36 @@ function renderOrders() {
       statusTag(o.status),
       o.lease && s.leases[o.lease] ? `${s.leases[o.lease].workstation} · ${t('orders.until', { time: fmtTime(s.leases[o.lease].expiresAt) })}` : '',
     ]), t('orders.empty')),
+  ];
+}
+
+function renderReturns() {
+  const s = coordinator.state;
+  const list = Object.values(s.returns || {}).sort((a, b) => b.at - a.at);
+  const waiting = list.filter((r) => r.status === 'quarantine');
+  const orderName = (id) => { const o = s.orders[id]; return o ? `${o.marketplace === 'wb' ? 'WB' : 'Ozon'} ${o.externalId}` : id; };
+  const rows = waiting.flatMap((r) => r.items.map((it, index) => ({ r, it, index }))).filter(({ it }) => !it.decision);
+  return [
+    el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.returns') })]),
+    el('p', { class: 'hint', text: t('returns.how') }),
+    el('h3', { text: t('returns.quarantine') }),
+    table([t('orders.col.order'), t('orders.col.items'), t('orders.col.kiz'), t('returns.col.condition'), ''], rows.map(({ r, it, index }) => [
+      orderName(r.orderId),
+      el('span', {}, [productName(s.products[it.barcode] || { barcode: it.barcode }), !it.inOrder && el('span', { class: 'status status--wrong', text: t('returns.notInOrder') })]),
+      it.cis ? el('span', {}, [el('code', { text: displayMarking(it.cis) }), ' ', el('span', { class: `status status--${it.kizMatches ? 'completed' : 'wrong'}`, text: t(it.kizMatches ? 'returns.kizMatches' : 'returns.kizOther') })]) : '—',
+      el('span', { class: `status status--${it.condition === 'good' ? 'completed' : 'wrong'}`, text: t(`returns.condition.${it.condition}`) }),
+      el('div', { class: 'hstack' }, [
+        el('button', { class: 'btn btn--small btn--primary', type: 'button', disabled: it.condition !== 'good', onclick: async () => {
+          try { await coordinator.resolveReturn({ returnId: r.id, index, decision: 'restock' }); toast(t(it.cis ? 'returns.restockedDoc' : 'returns.restocked')); } catch (e) { toast(reasonText(e.code, e.params)); }
+          render();
+        }, text: t('returns.restock') }),
+        el('button', { class: 'btn btn--small', type: 'button', onclick: async () => { await coordinator.resolveReturn({ returnId: r.id, index, decision: 'writeOff' }); render(); }, text: t('orders.writeOff') }),
+      ]),
+    ]), t('returns.empty')),
+    el('h3', { text: t('returns.all') }),
+    table([t('journal.col.time'), t('orders.col.order'), t('orders.col.items'), t('orders.col.status')], list.map((r) => [
+      fmtDateTime(r.at), orderName(r.orderId), String(r.items.length), t(`returns.status.${r.status}`),
+    ]), t('returns.none')),
   ];
 }
 
@@ -1596,8 +1634,49 @@ function renderSignature() {
       st.state !== 'none' && canSign && el('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => { await gismt.signOut(); render(); }, text: t('signature.signOut') }),
     ]),
     !canSign && el('p', { class: 'hint', text: t('signature.onlySigner') }),
+    ...renderDocuments(canSign, chosen),
     chosen && chosen.provider !== 'cryptopro' && el('p', { class: 'hint', text: t('signature.jexNote') }),
   ];
+}
+
+/** Очередь документов подписанта (ТЗ 6.5): что подписать, что отправлено, ответ ГИС МТ. */
+function renderDocuments(canSign, chosen) {
+  const docs = Object.values(coordinator.state.documents || {}).sort((a, b) => b.createdAt - a.createdAt);
+  const view = ui.docView && coordinator.state.documents?.[ui.docView];
+  return [
+    el('h3', { text: t('docs.title') }),
+    el('p', { class: 'hint', text: t('docs.how') }),
+    table([t('journal.col.time'), t('docs.col.doc'), t('docs.col.codes'), t('orders.col.status'), ''], docs.map((d) => [
+      fmtDateTime(d.createdAt),
+      t(d.title?.code || `doc.${d.type}`, d.title?.params || {}),
+      String(d.cises?.length || 0),
+      el('span', { class: `status status--${d.status === 'accepted' ? 'completed' : d.status === 'rejected' || d.status === 'failed' ? 'wrong' : d.status === 'draft' ? 'new' : 'leased'}`, text: t(`docs.status.${d.status}`) }),
+      el('div', { class: 'hstack' }, [
+        el('button', { class: 'btn btn--small', type: 'button', onclick: () => { ui.docView = ui.docView === d.id ? null : d.id; render(); }, text: t('docs.view') }),
+        d.status === 'draft' && el('button', { class: 'btn btn--small btn--primary', type: 'button', disabled: !(canSign && chosen?.valid) || ui.signing, onclick: () => signDocumentNow(d.id, chosen.id), text: t('docs.sign') }),
+      ]),
+    ]), t('docs.empty')),
+    view && el('pre', { class: 'docbody', text: JSON.stringify(JSON.parse(coordinator.documentContent(view.id)), null, 2) }),
+  ];
+}
+
+/** Откреплённая подпись CAdES содержимого документа; дальше — очередь отправки координатора. */
+async function signDocumentNow(documentId, certId) {
+  ui.signing = true;
+  render();
+  try {
+    const content = coordinator.documentContent(documentId);
+    const signature = await signer().sign(certId, content, { detached: true, name: t('docs.signName') });
+    await coordinator.signDocument({ documentId, signature, content, by: session.user.id });
+    await journal.append({ kind: 'session', action: 'docSigned', document: documentId, user: session.user.id, cert: certId, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
+    coordinator.runOutbox().catch(() => {});
+    toast(t('docs.signed'));
+  } catch (e) {
+    if (e?.code !== 'E_CANCELLED') toast(reasonText(e?.code || 'sign.error'));
+  } finally {
+    ui.signing = false;
+    render();
+  }
 }
 
 async function loadCertificates() {
@@ -1642,6 +1721,19 @@ function renderSettings() {
       el('h3', { text: t('settings.workstation') }),
       field(t('settings.wsName'), el('input', { value: ws.name, onchange: async (e) => { ws.name = e.target.value.trim(); await saveConfig(); render(); } })),
       field(t('settings.accepts'), el('select', { onchange: async (e) => { ws.accepts = e.target.value; await saveConfig(); } }, ['any', 'single'].map((v) => el('option', { value: v, selected: ws.accepts === v, text: t(`settings.accepts.${v}`) })))),
+      el('div', { class: 'field' }, [
+        el('span', { class: 'field__label', text: t('settings.workflows') }),
+        ...definitions.ids().map((id) => el('label', { class: 'check' }, [
+          el('input', { type: 'checkbox', checked: stationWorkflows().includes(id), onchange: async (e) => {
+            const set = new Set(stationWorkflows());
+            if (e.target.checked) set.add(id); else set.delete(id);
+            if (!set.size) { e.target.checked = true; return; }
+            ws.workflows = definitions.ids().filter((x) => set.has(x));
+            await saveConfig();
+          } }),
+          el('span', { text: t(`workflow.${id}`) }),
+        ])),
+      ]),
       field(t('settings.warehouse'), el('input', { value: ws.warehouse || '', onchange: async (e) => { ws.warehouse = e.target.value.trim() || null; await saveConfig(); } })),
       el('p', { class: 'muted', text: isRemote() ? t('settings.coordinatorRemote', { url: cfg.coordinator.url }) : t('settings.coordinatorLocal') }),
     ]),
@@ -1773,6 +1865,30 @@ function renderEmulator() {
   } else if (stateName === 'printer_error') {
     title = t('emu.now.printer');
     if (pr) now = [el('button', { class: 'chip chip--go', type: 'button', onclick: () => { pr.setMode('ok'); pr.plug(true); updateDeviceState(); }, text: t('emu.fixPrinter') })];
+  }
+  const ret = ctx.returnId ? coordinator.returnOf?.(ctx.returnId) : null;
+  if (['await_parcel', 'no_parcel'].includes(stateName)) {
+    title = t('emu.now.parcel');
+    now = Object.values(s.orders).filter((o) => o.sticker && ['assembled', 'in_supply', 'shipped'].includes(o.status)).slice(0, 4).map((o) => btn(t('emu.thisLabel', { id: o.externalId }), o.sticker.code, 'chip--go'));
+    if (!now.length) title = t('emu.now.parcelNone');
+  } else if (['await_item', 'to_quarantine'].includes(stateName) && ret) {
+    title = t(stateName === 'await_item' ? 'emu.now.retItem' : 'emu.now.retNext');
+    now = ret.expected.map((it) => btn(productLabel(it.product || { barcode: it.barcode }), it.barcode, 'chip--go'));
+    if (stateName === 'to_quarantine') now.push(btn(t('emu.thisLabel', { id: ret.externalId }), s.orders[ret.orderId].sticker.code, 'chip--go'));
+    const foreign = DEMO_PRODUCTS.find((p) => !ret.expected.some((it) => it.barcode === p.barcode));
+    if (foreign && stateName === 'await_item') wrong.push(btn(t('emu.wrong.notInOrder', { name: productName(foreign) }), foreign.barcode, 'chip--bad'));
+  } else if (stateName === 'await_kiz' && ret) {
+    const item = ret.items.find((it) => !it.cis && !it.condition);
+    const shipped = s.orders[ret.orderId].units.filter((u) => u.kizId && u.barcode === item?.barcode).map((u) => s.marking[u.kizId]?.cis);
+    const codes = kiz.filter((k) => shipped.includes(cisOf(k.code)));
+    title = t('emu.now.retKiz');
+    now = codes.map((k, i) => btn(t('emu.kizN', { n: i + 1 }), k.code, 'chip--go'));
+    const p = DEMO_PRODUCTS.find((x) => x.barcode === item?.barcode);
+    const other = p && freeKiz(p)[0];
+    if (other) wrong.push(btn(t('emu.wrong.swapped'), other.code, 'chip--bad'));
+  } else if (stateName === 'await_condition') {
+    title = t('emu.now.condition');
+    now = [cmd('GOOD', 'chip--go'), cmd('DEFECT', 'chip--go'), cmd('WRONG_ITEM', 'chip--go')];
   }
   if (inst && engine.state?.requires === 'supervisor') {
     title = t('emu.now.supervisor');
