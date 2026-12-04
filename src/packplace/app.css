@@ -385,8 +385,15 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 88px; }
   .svc { break-inside: avoid; border: 1px dashed #999; }
 }
 
-/* Тесно (открыт виртуальный сканер или узкий экран): у устройств — только значок и точка, подпись в подсказке. */
-.bar { flex-wrap: nowrap; }
+/* Шапка всегда в одну строку. Тесноту мерим шириной самой шапки (виртуальный
+   сканер её сужает), а не окна: сначала прячутся подписи устройств, потом
+   «Packplace», потом имя сотрудника — значки устройств не переносятся никогда. */
+.bar { flex-wrap: nowrap; container: bar / inline-size; }
 .bar__brand, .bar__extra { flex: none; }
-@media (max-width: 1500px) { html.emu-open .dev__label { display: none; } }
-@media (max-width: 1150px) { .dev__label { display: none; } }
+.bar__brand { min-inline-size: 0; flex-shrink: 1; }
+.bar__ws { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar__devices { flex-wrap: nowrap; flex: none; }
+.bar__extra .who > span:not(.avatar) { white-space: nowrap; }
+@container bar (max-width: 1180px) { .dev__label { display: none; } }
+@container bar (max-width: 900px) { .bar__brand b { display: none; } }
+@container bar (max-width: 760px) { .bar__extra .who > span:not(.avatar) { display: none; } .bar__devices { gap: 4px; } }
