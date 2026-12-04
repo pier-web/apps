@@ -541,6 +541,7 @@ function workEnv() {
 }
 
 function onCommit(record, instance) {
+  setTimeout(speakPrompt, 0);
   // «Собрано» — любой финал процесса с сигналом «готово» (заказ, изделие, возврат).
   const fin = engine?.definition.states[record.to];
   if (fin?.type === 'final' && (fin.signal || 'done') === 'done' && record.from !== record.to) ui.done += 1;
@@ -551,6 +552,19 @@ function onCommit(record, instance) {
   }
   if (record.seq % 10 === 0) coordinator.acceptHead({ workstation: cfg.workstation.id, shift: shift.id, hash: record.hash, count: record.seq, records: journal.records() }).catch(() => {});
   render();
+}
+
+/** Озвучка инструкции шага на языке оператора (ТЗ 8.5, по настройке). */
+let lastSpoken = null;
+function speakPrompt() {
+  if (!cfg?.org.settings.voice || !globalThis.speechSynthesis || view !== 'operator' || !engine?.state?.prompt) return;
+  const key = `${engine.instance?.id}:${engine.instance?.entry}`;
+  if (key === lastSpoken) return;
+  lastSpoken = key;
+  const u = new SpeechSynthesisUtterance(tp(engine.state.prompt));
+  u.lang = t.lang === 'ru' ? 'ru-RU' : 'en-US';
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
 }
 
 function onSignal({ signal, reason, params: p }) {
@@ -842,6 +856,14 @@ async function printerFrom(spec) {
 }
 
 async function updateDeviceState() {
+  const before = { ...deviceState };
+  await computeDeviceState();
+  // Отключение устройства — свой предупреждающий звук (ТЗ 5.1), не путать с «неверно».
+  if ((before.scanner === 'ready' && deviceState.scanner === 'disconnected') || (before.printer !== 'disconnected' && before.printer !== 'none' && deviceState.printer === 'disconnected')) sound.play('device');
+  scheduleRender();
+}
+
+async function computeDeviceState() {
   const real = scanners.filter((s) => s.transport !== 'keyboard');
   const anyScanner = real.length ? real : scanners;
   deviceState.scanner = !anyScanner.length ? 'none' : anyScanner.some((s) => s.connected) ? 'ready' : 'disconnected';
@@ -1883,6 +1905,12 @@ function renderDocuments(canSign, chosen) {
         d.status === 'draft' && el('button', { class: 'btn btn--small btn--primary', type: 'button', disabled: !(canSign && chosen?.valid) || ui.signing, onclick: () => signDocumentNow(d.id, chosen.id), text: t('docs.sign') }),
       ]),
     ]), t('docs.empty')),
+    canSign && docs.filter((d) => d.status === 'draft').length > 1 && el('div', { class: 'hstack' }, [
+      el('button', { class: 'btn btn--primary', type: 'button', disabled: !chosen?.valid || ui.signing, onclick: async () => {
+        // Пакетная подпись (ТЗ 4.4): каждый документ — своя подпись, PIN спрашивается системой.
+        for (const d of docs.filter((x) => x.status === 'draft')) await signDocumentNow(d.id, chosen.id);
+      }, text: t('docs.signAll', { n: docs.filter((d) => d.status === 'draft').length }) }),
+    ]),
     view && el('pre', { class: 'docbody', text: JSON.stringify(JSON.parse(coordinator.documentContent(view.id)), null, 2) }),
   ];
 }
@@ -1971,6 +1999,7 @@ function renderSettings() {
       field(t('setup.inn'), el('input', { value: org.inn, onchange: async (e) => { org.inn = e.target.value.trim(); await saveConfig(); } })),
       field(t('settings.orgLang'), el('select', { onchange: async (e) => { org.lang = e.target.value; await saveConfig(); } }, [['ru', 'Русский'], ['en', 'English']].map(([v, n]) => el('option', { value: v, selected: org.lang === v, text: n })))),
       field(t('settings.idle'), el('input', { type: 'number', min: 1, max: 120, value: org.settings.idleMinutes, onchange: async (e) => { org.settings.idleMinutes = Number(e.target.value) || 10; await saveConfig(); } })),
+      el('label', { class: 'check' }, [el('input', { type: 'checkbox', checked: !!org.settings.voice, onchange: async (e) => { org.settings.voice = e.target.checked; await saveConfig(); } }), el('span', { text: t('settings.voice') })]),
       field(t('settings.scanWindow'), el('input', { type: 'number', min: 50, max: 2000, step: 50, value: org.settings.scanWindowMs, onchange: async (e) => { org.settings.scanWindowMs = Number(e.target.value) || 300; await saveConfig(); } })),
       el('p', { class: 'muted', text: t('settings.orgId', { id: org.id }) }),
     ]),

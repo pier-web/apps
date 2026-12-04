@@ -655,6 +655,8 @@ const en = {
   'reason.auth.forbidden': "Not enough rights on the server",
   'reason.license.missing': "The organisation has no licence on the server",
   'reason.license.invalid': "The licence file does not match",
+  'settings.voice': "Speak each step aloud in the packer’s language",
+  'docs.signAll': "Sign all ({n})",
 };
 
 const ru = {
@@ -1309,6 +1311,8 @@ const ru = {
   'reason.auth.forbidden': "Не хватает прав на сервере",
   'reason.license.missing': "У организации нет лицензии на сервере",
   'reason.license.invalid': "Файл лицензии не подходит",
+  'settings.voice': "Озвучивать шаги на языке упаковщика",
+  'docs.signAll': "Подписать все ({n})",
 };
 
 export const STRINGS = { en, ru };
