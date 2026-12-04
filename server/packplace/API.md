@@ -134,7 +134,8 @@ ReturnView = { returnId, orderId, externalId, marketplace, status, items: [{barc
 | --- | --- | --- |
 | PUT | `/v1/integrations/wb` (админ) | `{enabled, token}` — токен шифруется ключом сервера |
 | PUT | `/v1/integrations/ozon` (админ) | `{enabled, clientId, apiKey}` |
-| GET | `/v1/integrations` | `{wb: {enabled, state}, ozon: {...}, gismt: {...}}` — без секретов |
+| PUT | `/v1/integrations/ym` (админ) | `{enabled, campaignId, apiKey}` — Яндекс Маркет (FBS); `campaignId` строкой, ключ шифруется ключом сервера |
+| GET | `/v1/integrations` | `{wb: {enabled, state}, ozon: {...}, ym: {...}, gismt: {...}}` — без секретов |
 
 ## Определения процессов (ТЗ 8.3)
 
@@ -215,7 +216,7 @@ ReturnView = { returnId, orderId, externalId, marketplace, status, items: [{barc
 `workstation.unknown`, `label.notFound`, `sticker.notFound`, `doc.unknown`,
 `return.unknown`, `return.unknownParcel`; 409: `order.notInReview`, `doc.notDraft`,
 `return.*`, `supply.*`, `journal.*`, `license.seatsExceeded`; 429 `rate.limited` — перебор
-кодов регистрации (10 в минуту с адреса). Ошибка внешней системы (WB, Ozon, ГИС МТ)
+кодов регистрации (10 в минуту с адреса). Ошибка внешней системы (WB, Ozon, Яндекс Маркет, ГИС МТ)
 наружу — 503 с кодом площадки (`http.500`, `net.unreachable` …), без тела ответа площадки.
 
 **Журнал.** `POST /v1/journal/{shift}`: поток — пара «место из токена, `{shift}`». Повторная
@@ -240,7 +241,7 @@ ReturnView = { returnId, orderId, externalId, marketplace, status, items: [{barc
 
 **`/v1/state`.** Окно — заказы, не завершённые, и завершённые за последние 48 часов; в `marking` нет
 `raw` (криптохвост КИЗ наружу не отдаётся); дополнительно `returns` и `documents` (без подписи).
-`heads` — только для токена места. `status`: `{integrations: {wb|ozon: online|degraded}, kiz, lastSync, lastError}`.
+`heads` — только для токена места. `status`: `{integrations: {wb|ozon|ym: online|degraded}, kiz, lastSync, lastError}`.
 
 **Пакетные аренды.** `instanceId` — `batch:<workstation>:<n>:<ms>`; `Sticker` в `stickers`
 несёт `orderId`; продление пакетной аренды (`renew`) — на её собственный срок. Первый

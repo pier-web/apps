@@ -20,10 +20,10 @@ type Live struct {
 	Now    func() int64
 	// GismtBase — адрес True API вместо production/sandbox (тесты, стенды).
 	GismtBase string
-	// WBBase и OzonBase — адреса API вместо боевых (тесты).
-	WBBase, OzonBase string
-	GismtPG          string
-	WarnAhead        time.Duration
+	// WBBase, OzonBase и YMBase — адреса API вместо боевых (тесты).
+	WBBase, OzonBase, YMBase string
+	GismtPG                  string
+	WarnAhead                time.Duration
 
 	mu    sync.Mutex
 	cache map[string]cached
@@ -66,7 +66,7 @@ func (l *Live) Marketplaces(ctx context.Context, org string) (map[string]coord.M
 	}
 	var items []item
 	err := l.Store.View(ctx, org, func(tx coord.Tx) error {
-		for _, kind := range []string{"wb", "ozon"} {
+		for _, kind := range []string{"wb", "ozon", "ym"} {
 			in, err := tx.Integration(kind)
 			if err != nil || in == nil || !in.Enabled {
 				if err != nil {
@@ -118,6 +118,14 @@ func (l *Live) Marketplaces(ctx context.Context, org string) (map[string]coord.M
 				oz.Base = l.OzonBase
 			}
 			mp = oz
+		case "ym":
+			var s struct{ CampaignID, APIKey string }
+			_ = json.Unmarshal(it.plain, &s)
+			y := NewYM(s.CampaignID, s.APIKey, l.client(YMInterval))
+			if l.YMBase != "" {
+				y.Base = l.YMBase
+			}
+			mp = y
 		}
 		l.cache[key] = cached{it.stamp, mp}
 		out[it.kind] = mp
@@ -235,6 +243,14 @@ func (l *Live) SetOzon(ctx context.Context, org string, enabled bool, clientID, 
 	return l.put(ctx, org, "ozon", enabled, "{}", raw, 0)
 }
 
+func (l *Live) SetYM(ctx context.Context, org string, enabled bool, campaignID, apiKey string) error {
+	if campaignID == "" && apiKey == "" {
+		return l.put(ctx, org, "ym", enabled, "{}", nil, 0)
+	}
+	raw, _ := json.Marshal(map[string]string{"campaignId": campaignID, "apiKey": apiKey})
+	return l.put(ctx, org, "ym", enabled, "{}", raw, 0)
+}
+
 func (l *Live) SetGismt(ctx context.Context, org string, enabled, sandbox bool) error {
 	cfg, _ := json.Marshal(gismtConfig{Sandbox: sandbox})
 	return l.put(ctx, org, "gismt", enabled, string(cfg), nil, 0)
@@ -325,7 +341,7 @@ type IntegrationView struct {
 
 // Integrations — для GET /v1/integrations: без секретов.
 func (l *Live) Integrations(ctx context.Context, org string, status coord.OrgStatus) (map[string]any, error) {
-	out := map[string]any{"wb": IntegrationView{State: "none"}, "ozon": IntegrationView{State: "none"}}
+	out := map[string]any{"wb": IntegrationView{State: "none"}, "ozon": IntegrationView{State: "none"}, "ym": IntegrationView{State: "none"}}
 	err := l.Store.View(ctx, org, func(tx coord.Tx) error {
 		rows, err := tx.Integrations()
 		if err != nil {
@@ -376,7 +392,7 @@ func (c *Combined) Marketplaces(ctx context.Context, org string) (map[string]coo
 		return nil, err
 	}
 	if c.Demo != nil {
-		for _, id := range []string{"wb", "ozon"} {
+		for _, id := range []string{"wb", "ozon", "ym"} {
 			if out[id] == nil {
 				out[id] = c.Demo.MP(org, id)
 			}

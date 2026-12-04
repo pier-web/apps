@@ -13,8 +13,8 @@ import (
 	"packplace/internal/coord"
 )
 
-// Демо-площадка (порт src/packplace/demo.js): выдуманные товары, задания WB и
-// Ozon, стикеры и коды маркировки. Нужна для тестов и локальной разработки;
+// Демо-площадка (порт src/packplace/demo.js): выдуманные товары, задания WB,
+// Ozon и Яндекс Маркета, стикеры и коды маркировки. Нужна для тестов и локальной разработки;
 // на сервере включается флагом PACKPLACE_DEMO=1 и никогда — по умолчанию.
 
 const GS = "\x1d"
@@ -140,6 +140,9 @@ func orderSeed(now int64) []seedOrder {
 		{"ozon", "0123456789-0003-1", ago(140), h(7), one(3)},
 		{"ozon", "0123456789-0004-1", ago(130), h(7), one(5)},
 		{"ozon", "0123456789-0005-1", ago(120), h(9), []coord.OrderItem{it(2, 1), it(6, 1)}},
+		{"ym", "5530012001", ago(110), h(10), one(5)},
+		{"ym", "5530012002", ago(105), h(10), []coord.OrderItem{it(4, 1), it(3, 1)}},
+		{"ym", "5530012003", ago(100), h(11), []coord.OrderItem{it(5, 1), it(2, 1)}},
 	}
 }
 
@@ -228,8 +231,11 @@ func (m *DemoMP) FetchStickers(_ context.Context, orders []*coord.Order) ([]coor
 	for _, ord := range orders {
 		code := stickerCode(m.id, ord.ExternalID)
 		title := "OZON"
-		if m.id == "wb" {
+		switch m.id {
+		case "wb":
 			title = "WILDBERRIES"
+		case "ym":
+			title = "YANDEX MARKET"
 		}
 		out = append(out, coord.Sticker{ExternalID: ord.ExternalID, Format: "model", Version: 1, Code: code,
 			Model: map[string]any{"marketplace": m.id, "title": title, "lines": []string{ord.ExternalID}, "code": code}})
@@ -348,13 +354,13 @@ func (d *DemoProviders) MP(org, id string) *DemoMP {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.perOrg[org] == nil {
-		d.perOrg[org] = map[string]*DemoMP{"wb": NewDemoMP("wb", d.Now()), "ozon": NewDemoMP("ozon", d.Now())}
+		d.perOrg[org] = map[string]*DemoMP{"wb": NewDemoMP("wb", d.Now()), "ozon": NewDemoMP("ozon", d.Now()), "ym": NewDemoMP("ym", d.Now())}
 	}
 	return d.perOrg[org][id]
 }
 
 func (d *DemoProviders) Marketplaces(_ context.Context, org string) (map[string]coord.Marketplace, error) {
-	return map[string]coord.Marketplace{"wb": d.MP(org, "wb"), "ozon": d.MP(org, "ozon")}, nil
+	return map[string]coord.Marketplace{"wb": d.MP(org, "wb"), "ozon": d.MP(org, "ozon"), "ym": d.MP(org, "ym")}, nil
 }
 
 func (d *DemoProviders) KizChecker(context.Context, string) (coord.KizChecker, error) {

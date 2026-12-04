@@ -19,7 +19,7 @@
 cmd/packplace         запуск, подкоманды serve | keygen | license-issue
 internal/coord        бизнес-логика, интерфейсы Store/Tx, адаптеры площадок (интерфейсы)
 internal/store        SQL-хранилище: PostgreSQL и SQLite, миграции в коде, RLS
-internal/market       Wildberries, Ozon, ГИС МТ, демо-площадка, лимиты запросов
+internal/market       Wildberries, Ozon, Яндекс Маркет, ГИС МТ, демо-площадка, лимиты запросов
 internal/api          HTTP: маршруты API.md, токены и роли, SSE, фоновый планировщик
 internal/sign         Ed25519: определения процессов (internal/sign/workflows), лицензия
 internal/canon        канонический JSON, один в один с canonical() из journal.js
@@ -63,6 +63,7 @@ curl -s -XPOST localhost:8080/v1/registration-codes -H "Authorization: Bearer $A
 # токены площадок
 curl -s -XPUT localhost:8080/v1/integrations/wb   -H "Authorization: Bearer $ADMIN_TOKEN" -d '{"enabled":true,"token":"…"}'
 curl -s -XPUT localhost:8080/v1/integrations/ozon -H "Authorization: Bearer $ADMIN_TOKEN" -d '{"enabled":true,"clientId":"…","apiKey":"…"}'
+curl -s -XPUT localhost:8080/v1/integrations/ym   -H "Authorization: Bearer $ADMIN_TOKEN" -d '{"enabled":true,"campaignId":"…","apiKey":"…"}'
 ```
 
 TLS — на прокси перед контейнером (порт привязан к `127.0.0.1`). Без docker:
@@ -95,7 +96,7 @@ PACKPLACE_LOCAL_TOKEN=<токен от Pier, ≥16 символов> \
 | `PACKPLACE_DATABASE_URL` | облако, обязательна | DSN PostgreSQL роли `packplace_app` |
 | `PACKPLACE_MIGRATE_URL` | облако | DSN владельца схемы; если задан, при старте применяются миграции и политики RLS |
 | `PACKPLACE_APP_PASSWORD` | облако | пароль роли `packplace_app` (выставляется при миграции) |
-| `PACKPLACE_SECRET_KEY` | облако, обязательна | ключ AES-256-GCM, base64 32 байта (`openssl rand -base64 32`); шифрует токены WB, Ozon, ГИС МТ |
+| `PACKPLACE_SECRET_KEY` | облако, обязательна | ключ AES-256-GCM, base64 32 байта (`openssl rand -base64 32`); шифрует токены WB, Ozon, Яндекс Маркета, ГИС МТ |
 | `PACKPLACE_BOOTSTRAP_TOKEN` | облако | токен первичной настройки (`POST /v1/orgs`) |
 | `PACKPLACE_LOCAL` / `--local` | локально | включает локальный вариант (SQLite) |
 | `PACKPLACE_LOCAL_TOKEN` / `--token` | локально, обязателен | токен, который выдаёт Pier |
@@ -110,7 +111,7 @@ PACKPLACE_LOCAL_TOKEN=<токен от Pier, ≥16 символов> \
 | `PACKPLACE_GISMT_BASE` | | адрес True API вместо боевого/песочницы |
 | `PACKPLACE_GISMT_PG` | | товарная группа документов (`lp` по умолчанию) |
 | `PACKPLACE_GISMT_WARN_MINUTES` | | за сколько до истечения токена ГИС МТ слать `gismt.expiring` (60) |
-| `PACKPLACE_DEMO` | | `1` — демо-площадки WB/Ozon, демо-ГИС МТ и документы вместо ненастроенных; лицензия выключена. Для тестов и разработки |
+| `PACKPLACE_DEMO` | | `1` — демо-площадки WB/Ozon/ЯМ, демо-ГИС МТ и документы вместо ненастроенных; лицензия выключена. Для тестов и разработки |
 
 ## Подкоманды
 
@@ -149,11 +150,12 @@ go test ./...
 
 ## Что не проверено и чего нет
 
-- Адаптеры Wildberries, Ozon и ГИС МТ написаны по публичной документации и **не проверены на живом
+- Адаптеры Wildberries, Ozon, Яндекс Маркета и ГИС МТ написаны по публичной документации и **не проверены на живом
   кабинете** (как и JS-прототипы; ТЗ 9.3, этап 1). Тесты идут против локальных заглушек.
 - Фото товаров (`Product.photo`, кеш картинки карточки) не кешируется: поле передаётся, если оно
   пришло от площадки, но сервер картинок не скачивает и не раздаёт.
 - Ozon: этикетка — только PDF, поставки — акты (закрытие поставки у Ozon не делается).
+- Яндекс Маркет (`ym`): заказы — только `POST /v1/businesses/{businessId}/orders` (прежние `GET /v2/campaigns/{id}/orders` устарели); коды маркировки — раскладкой по коробкам (`PUT .../boxes`); ярлык — PDF, штрихкод ярлыка принят за номер заказа (проверить); поставки — акты, закрытие не делается.
 - Заказы из очереди для маркетплейса без включённой интеграции закрываются как `no-integration`
   (как в JS): включайте интеграцию до сборки, а не после.
 - Образ docker и `compose.yml` собраны, но на машине разработки docker не запускался — проверьте

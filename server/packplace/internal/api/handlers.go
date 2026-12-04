@@ -241,6 +241,17 @@ func (s *Server) gismtRoutes() {
 		}
 		replyOK(w, r, s.live.SetOzon(r.Context(), p.Org, b.Enabled, b.ClientID, b.APIKey))
 	})
+	s.route("PUT /v1/integrations/ym", adminRoles, func(w http.ResponseWriter, r *http.Request, p *Principal) {
+		var b struct {
+			Enabled            bool
+			CampaignID, APIKey string
+		}
+		if err := decode(r, &b, 1<<16); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		replyOK(w, r, s.live.SetYM(r.Context(), p.Org, b.Enabled, b.CampaignID, b.APIKey))
+	})
 	s.route("PUT /v1/integrations/gismt", adminRoles, func(w http.ResponseWriter, r *http.Request, p *Principal) {
 		var b struct{ Enabled, Sandbox bool }
 		if err := decode(r, &b, 1<<16); err != nil {

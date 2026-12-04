@@ -212,6 +212,169 @@ func TestOzonAdapter(t *testing.T) {
 	}
 }
 
+func TestYandexMarketAdapter(t *testing.T) {
+	var mu sync.Mutex
+	var boxBodies, statusBodies, orderQueries []string
+	mappingsFail := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.Header.Get("Api-Key") != "ymkey" {
+			w.WriteHeader(403)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/v2/campaigns/777":
+			io.WriteString(w, `{"campaign":{"id":777,"business":{"id":55}}}`)
+		case r.URL.Path == "/v1/businesses/55/orders":
+			orderQueries = append(orderQueries, r.URL.RawQuery+" "+string(body))
+			var q struct {
+				CampaignIDs []int64 `json:"campaignIds"`
+				OrderIDs    []int64 `json:"orderIds"`
+			}
+			_ = json.Unmarshal(body, &q)
+			if len(q.CampaignIDs) != 1 || q.CampaignIDs[0] != 777 {
+				w.WriteHeader(400)
+				return
+			}
+			if len(q.OrderIDs) == 1 {
+				switch q.OrderIDs[0] {
+				case 9001:
+					io.WriteString(w, `{"orders":[{"orderId":9001,"status":"CANCELLED","substatus":"USER_CHANGED_MIND"}]}`)
+				case 9002:
+					io.WriteString(w, `{"orders":[{"orderId":9002,"status":"PROCESSING","substatus":"READY_TO_SHIP","items":[{"id":1,"instances":[{"cis":"C1"},{"cis":"C2"}]}]}]}`)
+				case 9003:
+					io.WriteString(w, `{"orders":[{"orderId":9003,"status":"DELIVERY","substatus":"DELIVERY_SERVICE_RECEIVED"}]}`)
+				default:
+					io.WriteString(w, `{"orders":[{"orderId":9004,"status":"PROCESSING","substatus":"STARTED"}]}`)
+				}
+				return
+			}
+			if strings.Contains(r.URL.RawQuery, "pageToken=P2") {
+				io.WriteString(w, `{"orders":[{"orderId":9011,"creationDate":"2026-12-03T06:00:00+03:00","items":[{"id":7,"offerId":"PLAIN","offerName":"Кружка","count":1}]}],"paging":{}}`)
+				return
+			}
+			io.WriteString(w, `{"orders":[{"orderId":9010,"creationDate":"2026-12-03T05:00:00+03:00","delivery":{"warehouseId":"W1","shipment":{"shipmentDate":"2026-12-04"}},"items":[{"id":11,"offerId":"SOCK","offerName":"Носки","count":2,"requiredInstanceTypes":["CIS"]},{"id":12,"offerId":"TEE","offerName":"Футболка","count":1,"requiredInstanceTypes":["CIS_OPTIONAL"]}]}],"paging":{"nextPageToken":"P2"}}`)
+		case r.URL.Path == "/v2/businesses/55/offer-mappings":
+			if mappingsFail {
+				w.WriteHeader(500)
+				return
+			}
+			io.WriteString(w, `{"result":{"offerMappings":[{"offer":{"offerId":"SOCK","barcodes":["4607000000033"],"pictures":["https://img/sock.jpg"]}}]}}`)
+		case strings.HasSuffix(r.URL.Path, "/delivery/labels"):
+			w.Write([]byte("%PDF-1.4 fake"))
+		case strings.HasSuffix(r.URL.Path, "/boxes") && r.Method == "PUT":
+			boxBodies = append(boxBodies, r.URL.Path+" "+string(body))
+			io.WriteString(w, `{"status":"OK"}`)
+		case strings.HasSuffix(r.URL.Path, "/status") && r.Method == "PUT":
+			statusBodies = append(statusBodies, r.URL.Path+" "+string(body))
+			io.WriteString(w, `{"status":"OK"}`)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	ym := NewYM("777", "ymkey", &Client{})
+	ym.Base = srv.URL
+	ctx := context.Background()
+
+	orders, err := ym.FetchNewOrders(ctx)
+	if err != nil || len(orders) != 2 {
+		t.Fatal(err, orders)
+	}
+	o := orders[0]
+	if o.ExternalID != "9010" || o.Warehouse != "W1" || o.ShipBy != "2026-12-04" || o.Items[0].Barcode != "4607000000033" || o.Items[0].Qty != 2 {
+		t.Fatalf("%+v", o)
+	}
+	if o.Products[0]["marked"] != true || o.Products[0]["gtin"] != "04607000000033" || o.Products[0]["itemId"] != int64(11) || o.Products[0]["photo"] != "https://img/sock.jpg" {
+		t.Fatalf("%+v", o.Products[0])
+	}
+	// CIS_OPTIONAL — не «нужен код»; без карточки штрихкод — offerId.
+	if o.Products[1]["marked"] != false || o.Items[1].Barcode != "TEE" || orders[1].ExternalID != "9011" {
+		t.Fatalf("%+v %+v", o.Products[1], orders[1])
+	}
+	if !strings.Contains(orderQueries[0], `"statuses":["PROCESSING"]`) || !strings.Contains(orderQueries[0], `"substatuses":["STARTED"]`) || !strings.Contains(orderQueries[0], `"fake":false`) {
+		t.Fatalf("фильтр новых заказов: %v", orderQueries)
+	}
+
+	// Сбой справочника товаров не роняет опрос заказов.
+	mappingsFail = true
+	if orders, err = ym.FetchNewOrders(ctx); err != nil || len(orders) != 2 || orders[0].Items[0].Barcode != "SOCK" {
+		t.Fatal(err, orders)
+	}
+
+	st, err := ym.FetchStickers(ctx, []*coord.Order{{ExternalID: "9010"}})
+	if err != nil || st[0].Format != "pdf" || st[0].Code != "9010" {
+		t.Fatalf("%+v %v", st, err)
+	}
+	if raw, _ := base64.StdEncoding.DecodeString(st[0].Data); string(raw) != "%PDF-1.4 fake" {
+		t.Fatal("PDF исказился")
+	}
+	sts, err := ym.OrderStatuses(ctx, []*coord.Order{{ExternalID: "9001"}})
+	if err != nil || len(sts) != 1 || !sts[0].Cancelled {
+		t.Fatal(sts, err)
+	}
+	if sts, _ = ym.OrderStatuses(ctx, []*coord.Order{{ExternalID: "9004"}}); sts[0].Cancelled {
+		t.Fatal("не отменён")
+	}
+
+	// Коды маркировки: count штук на маркированную позицию, по порядку.
+	view := &coord.OrderView{ExternalID: "9010", Items: []coord.ItemView{
+		{Barcode: "4607000000033", Qty: 2, Product: coord.Product{"itemId": float64(11), "marked": true}},
+		{Barcode: "TEE", Qty: 1, Product: coord.Product{"itemId": float64(12), "marked": false}},
+	}}
+	ref := coord.TaskRef{Order: view}
+	if _, err := ym.Perform(ctx, "mp.attachKiz", coord.TaskInput{CIS: []string{"C1", "C2"}}, ref); err != nil {
+		t.Fatal(err)
+	}
+	want := `/v2/campaigns/777/orders/9010/boxes {"boxes":[{"items":[{"fullCount":2,"id":11,"instances":[{"cis":"C1"},{"cis":"C2"}]},{"fullCount":1,"id":12}]}]}`
+	if len(boxBodies) != 1 || boxBodies[0] != want {
+		t.Fatalf("%v", boxBodies)
+	}
+	// Есть маркировка — раскладку не перезаписываем, только статус.
+	if _, err := ym.Perform(ctx, "mp.assembled", coord.TaskInput{}, ref); err != nil {
+		t.Fatal(err)
+	}
+	wantStatus := `/v2/campaigns/777/orders/9010/status {"order":{"status":"PROCESSING","substatus":"READY_TO_SHIP"}}`
+	if len(boxBodies) != 1 || len(statusBodies) != 1 || statusBodies[0] != wantStatus {
+		t.Fatalf("%v %v", boxBodies, statusBodies)
+	}
+	// Без маркировки раскладка без instances идёт перед статусом.
+	plain := &coord.OrderView{ExternalID: "9011", Items: []coord.ItemView{{Barcode: "PLAIN", Qty: 1, Product: coord.Product{"itemId": float64(7)}}}}
+	if _, err := ym.Perform(ctx, "mp.assembled", coord.TaskInput{}, coord.TaskRef{Order: plain}); err != nil {
+		t.Fatal(err)
+	}
+	if len(boxBodies) != 2 || boxBodies[1] != `/v2/campaigns/777/orders/9011/boxes {"boxes":[{"items":[{"fullCount":1,"id":7}]}]}` || len(statusBodies) != 2 {
+		t.Fatalf("%v %v", boxBodies, statusBodies)
+	}
+	plain.Items[0].Product = coord.Product{}
+	if _, err := ym.Perform(ctx, "mp.attachKiz", coord.TaskInput{}, coord.TaskRef{Order: plain}); asAdapterErr(t, err).Code != "ym.itemIdUnknown" {
+		t.Fatal(err)
+	}
+	if res, err := ym.Perform(ctx, "mp.closeSupply", coord.TaskInput{}, coord.TaskRef{}); err != nil || res["note"] != "ym.supplyByAct" {
+		t.Fatal(res, err)
+	}
+	if _, err := ym.Perform(ctx, "mp.нет", coord.TaskInput{}, ref); asAdapterErr(t, err).Code != "mp.unsupported" {
+		t.Fatal(err)
+	}
+
+	// Сверка.
+	rec := func(typ, id string, cis ...string) string {
+		res, err := ym.Reconcile(ctx, typ, coord.TaskInput{CIS: cis}, coord.TaskRef{Order: &coord.OrderView{ExternalID: id}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if rec("mp.attachKiz", "9002", "C1", "C2") != "completed" || rec("mp.attachKiz", "9002", "C1", "C3") != "failed" || rec("mp.attachKiz", "9004", "C1") != "failed" {
+		t.Fatal("сверка attachKiz")
+	}
+	if rec("mp.assembled", "9002") != "completed" || rec("mp.assembled", "9003") != "completed" || rec("mp.assembled", "9004") != "failed" {
+		t.Fatal("сверка assembled")
+	}
+}
+
 func TestGismtCheckerAndDocuments(t *testing.T) {
 	statuses := map[string]string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
