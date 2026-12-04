@@ -25,7 +25,16 @@ export function describeCertificate(c, now = Date.now()) {
     issuer: c.issuer?.commonName || c.issuer?.CN || '',
     notAfter: c.notAfter,
     daysLeft,
-    valid: !!c.valid && c.notAfter > now,
+    valid: !!c.valid && c.notAfter > now && !(c.notBefore > now),
+    // Почему подписывать нельзя — чтобы серый сертификат объяснял себя сам.
+    invalidReason: c.notAfter <= now ? 'expired' : c.notBefore > now ? 'notYet' : !c.valid ? 'invalid' : null,
+    notBefore: c.notBefore,
+    algorithm: c.algorithm || null,
+    serial: c.serial || '',
+    source: c.source || null,
+    hardware: !!c.hardware,
+    reader: c.reader || '',
+    containerName: c.containerName || '',
     gost: c.kind === 'gost' || /^gost/.test(c.algorithm || ''),
     qualified: c.qualified !== false,
     provider: c.provider || (c.source === 'cryptopro' ? 'cryptopro' : c.kind === 'gost' ? 'jex' : 'system'),
@@ -62,12 +71,18 @@ export function pierSigner(epwa) {
 /** Демо-подписант: сертификат выдуманный, подпись — метка, а не криптография. */
 export function demoSigner({ now = () => Date.now() } = {}) {
   const year = 365 * 86400000;
+  const subject = { commonName: 'Сидорова Ольга Петровна', organization: 'ООО «Демо-продавец»', inn: '7700000000' };
+  // Три типичных случая: ключ в КриптоПро, ключ на токене через jex и прошлогодний
+  // сертификат, у которого истёк срок, — он виден, но объясняет, почему им нельзя.
   const certs = [
-    { id: 'demo-cpro', kind: 'gost', algorithm: 'gost2012-256', provider: 'cryptopro', source: 'cryptopro', valid: true, qualified: true,
-      subject: { commonName: 'Сидорова Ольга Петровна', organization: 'ООО «Демо-продавец»', inn: '7700000000' },
+    { id: 'demo-cpro', kind: 'gost', algorithm: 'gost2012-256', provider: 'cryptopro', source: 'cryptopro', valid: true, qualified: true, subject,
+      containerName: 'sidorova-2026', reader: 'Реестр', hardware: false,
       issuer: { commonName: 'Демо УЦ' }, notBefore: now() - year / 2, notAfter: now() + year / 2, serial: '01' },
-    { id: 'demo-old', kind: 'gost', algorithm: 'gost2012-256', provider: 'jex', source: 'token', valid: false, qualified: true,
-      subject: { commonName: 'Сидорова Ольга Петровна', organization: 'ООО «Демо-продавец»', inn: '7700000000' },
+    { id: 'demo-jex', kind: 'gost', algorithm: 'gost2012-256', provider: 'jex', source: 'token', valid: true, qualified: true, subject,
+      reader: 'Рутокен ЭЦП 3.0', hardware: true,
+      issuer: { commonName: 'Демо УЦ' }, notBefore: now() - year / 4, notAfter: now() + 200 * 86400000, serial: '03' },
+    { id: 'demo-old', kind: 'gost', algorithm: 'gost2012-256', provider: 'cryptopro', source: 'cryptopro', valid: true, qualified: true, subject,
+      containerName: 'sidorova-2025', reader: 'Реестр', hardware: false,
       issuer: { commonName: 'Демо УЦ' }, notBefore: now() - 2 * year, notAfter: now() - 30 * 86400000, serial: '02' },
   ];
   return {
@@ -77,7 +92,9 @@ export function demoSigner({ now = () => Date.now() } = {}) {
     async sign(certId, data) {
       const cert = certs.find((c) => c.id === certId);
       if (!cert?.valid || cert.notAfter < now()) throw Object.assign(new Error('sign.certExpired'), { code: 'sign.certExpired' });
-      return btoa(`DEMO-CAdES:${certId}:${String(data).slice(0, 32)}`);
+      // Пауза вместо окна PIN настоящего провайдера: шаг подписи виден на экране.
+      await new Promise((r) => setTimeout(r, 900));
+      return btoa(`DEMO-CAdES:${certId}:${String(data).slice(0, 32)}`.padEnd(1200, '.'));
     },
   };
 }

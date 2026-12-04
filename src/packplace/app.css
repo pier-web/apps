@@ -360,10 +360,24 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 88px; }
 .certs { display: flex; flex-direction: column; gap: 8px; max-inline-size: 860px; }
 .cert { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: var(--r-m); background: var(--paper); border: 2px solid transparent; cursor: pointer; }
 .cert.is-on { border-color: var(--kraft); }
-.cert.is-invalid { opacity: 0.55; cursor: default; }
+.cert.is-invalid { cursor: default; background: color-mix(in srgb, var(--paper) 60%, var(--floor)); }
+.cert.is-invalid b, .cert.is-invalid .cert__meta { opacity: 0.6; }
 .cert input { margin-block-start: 4px; accent-color: var(--ink); }
 .cert__body { display: flex; flex-direction: column; gap: 3px; }
 .cert__meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-block-start: 4px; font-size: 13px; }
+.cert__why { margin-block-start: 6px; font-size: 13.5px; color: var(--ink); max-inline-size: 70ch; }
+/* Журнал подписи: строка на операцию; идущая — крафт, удачная — зелёная, сорванная — красная. */
+.signlog { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 8px; max-inline-size: 860px; }
+.signlog__item { padding: 12px 16px; border-radius: var(--r-m); background: var(--paper); border-inline-start: 4px solid var(--rule); }
+.signlog__item--pending { border-inline-start-color: var(--kraft); }
+.signlog__item--done { border-inline-start-color: var(--pass); }
+.signlog__item--failed, .signlog__item--cancelled { border-inline-start-color: var(--reject); }
+.signlog__head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.signlog__step { margin: 6px 0 0; font-size: 14px; }
+.signlog__item--pending .signlog__step::before { content: ""; display: inline-block; inline-size: 10px; block-size: 10px; margin-inline-end: 8px; border-radius: 50%; border: 2px solid var(--kraft); border-inline-end-color: transparent; animation: spin 0.8s linear infinite; vertical-align: -1px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.signlog__sig { margin-block-start: 6px; font-size: 13px; }
+.signlog__sig pre { margin: 6px 0 0; padding: 10px; border-radius: var(--r-s); background: var(--floor); font: 12px/1.4 var(--mono); white-space: pre-wrap; word-break: break-all; max-block-size: 160px; overflow: auto; }
 .tag--muted { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink-2); }
 .regcode { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: var(--r-m); background: var(--floor); margin-block: 10px; }
 .regcode__code { font: 700 40px/1 var(--mono); letter-spacing: 0.08em; }

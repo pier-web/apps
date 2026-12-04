@@ -2068,10 +2068,11 @@ function renderSignature() {
             el('b', { text: c.owner }),
             el('span', { class: 'muted', text: [c.org, c.inn && `${t('setup.inn')} ${c.inn}`].filter(Boolean).join(' · ') }),
             el('span', { class: 'cert__meta' }, [
-              el('span', { class: `status status--${c.valid ? 'completed' : 'wrong'}`, text: c.valid ? t('signature.validUntil', { date: fmtDateTime(c.notAfter) }) : t('signature.expired') }),
+              el('span', { class: `status status--${c.valid ? 'completed' : 'wrong'}`, text: c.valid ? t('signature.validUntil', { date: fmtDateTime(c.notAfter) }) : t(`signature.cert.${c.invalidReason || 'invalid'}`) }),
               el('span', { class: `tag${c.provider === 'cryptopro' ? '' : ' tag--muted'}`, text: t(`signature.provider.${c.provider}`) }),
-              c.issuer && el('span', { class: 'muted', text: c.issuer }),
+              el('span', { class: 'muted', text: certWhere(c) }),
             ]),
+            !c.valid && el('span', { class: 'cert__why', text: t(`signature.reason.${c.invalidReason || 'invalid'}`, { date: fmtDateTime(c.invalidReason === 'notYet' ? c.notBefore : c.notAfter) }) }),
           ]),
         ]))),
     el('div', { class: 'hstack' }, [
@@ -2080,8 +2081,42 @@ function renderSignature() {
       st.state !== 'none' && canSign && el('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => { await gismt.signOut(); render(); }, text: t('signature.signOut') }),
     ]),
     !canSign && el('p', { class: 'hint', text: t('signature.onlySigner') }),
+    ...renderSignLog(),
     ...renderDocuments(canSign, chosen),
     chosen && chosen.provider !== 'cryptopro' && el('p', { class: 'hint', text: t('signature.jexNote') }),
+  ];
+}
+
+/** Где ключ: провайдер, контейнер КриптоПро или токен, УЦ. */
+function certWhere(c) {
+  return [
+    c.containerName && t('signature.where.container', { name: c.containerName }),
+    c.reader && c.reader !== 'Реестр' ? c.reader : c.reader === 'Реестр' ? t('signature.where.registry') : null,
+    c.hardware && t('signature.where.hardware'),
+    c.issuer,
+  ].filter(Boolean).join(' · ');
+}
+
+const ALGORITHMS = { 'gost2012-256': 'ГОСТ Р 34.10-2012 (256)', 'gost2012-512': 'ГОСТ Р 34.10-2012 (512)', rsa: 'RSA', 'ecdsa-p256': 'ECDSA P-256' };
+
+/** Последние операции подписи: что подписывали, чем, кто спрашивал PIN, что вернулось. */
+function renderSignLog() {
+  const log = ui.signLog || [];
+  if (!log.length) return [];
+  return [
+    el('h3', { text: t('signature.log') }),
+    el('ol', { class: 'signlog' }, log.map((e) => el('li', { class: `signlog__item signlog__item--${e.status}` }, [
+      el('div', { class: 'signlog__head' }, [
+        el('b', { text: e.what }),
+        el('span', { class: 'muted', text: `${fmtTime(e.at)} · ${t(`signature.provider.${e.cert?.provider || 'system'}`)}${e.cert ? ` · ${certWhere(e.cert)}` : ''}` }),
+      ]),
+      e.status === 'pending' && el('p', { class: 'signlog__step', text: t(`signature.step.${e.cert?.provider || 'system'}`) }),
+      e.status === 'pending' && e.demo && el('p', { class: 'hint', text: t('signature.step.demo') }),
+      e.status === 'done' && el('p', { class: 'signlog__step', text: t('signature.done', { alg: ALGORITHMS[e.cert?.algorithm] || e.cert?.algorithm || 'CAdES', size: new Intl.NumberFormat(t.lang === 'pseudo' ? 'en' : t.lang).format(e.size), sec: new Intl.NumberFormat(t.lang === 'pseudo' ? 'en' : t.lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(e.ms / 1000) }) }),
+      e.status === 'failed' && el('p', { class: 'signlog__step', text: t('signature.failed', { reason: reasonText(e.error) }) }),
+      e.status === 'cancelled' && el('p', { class: 'signlog__step', text: t('signature.cancelled') }),
+      e.signature && el('details', { class: 'signlog__sig' }, [el('summary', { text: t('signature.showSig') }), el('pre', { text: String(e.signature).replace(/(.{76})/g, '$1\n') })]),
+    ]))),
   ];
 }
 
@@ -2118,7 +2153,8 @@ async function signDocumentNow(documentId, certId) {
   render();
   try {
     const content = coordinator.documentContent(documentId);
-    const signature = await signer().sign(certId, content, { detached: true, name: t('docs.signName') });
+    const doc = coordinator.state.documents?.[documentId];
+    const signature = await signerFor(doc ? t(doc.title?.code || `doc.${doc.type}`, doc.title?.params || {}) : t('docs.signName')).sign(certId, content, { detached: true, name: t('docs.signName') });
     if (isRemote()) await serverCall('signer', 'POST', `/v1/documents/${encodeURIComponent(documentId)}/sign`, { signature, content });
     else await coordinator.signDocument({ documentId, signature, content, by: session.user.id });
     await journal.append({ kind: 'session', action: 'docSigned', document: documentId, user: session.user.id, cert: certId, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
@@ -2148,11 +2184,41 @@ async function loadCertificates() {
   }
 }
 
+/**
+ * Подписант с журналом на экране: какой провайдер подписывал, где ключ, кто
+ * спрашивает PIN, что вернулось и сколько заняло. Подпись идёт в КриптоПро CSP
+ * или jex внутри Pier — без журнала страница выглядела бы так, будто ничего
+ * не происходит.
+ */
+function signerFor(what) {
+  const base = signer();
+  return {
+    ...base,
+    async sign(certId, data, opts) {
+      const cert = ui.certs?.find((c) => c.id === certId);
+      const entry = { id: randomId(6), at: Date.now(), what, cert, status: 'pending', demo: !!base.demo };
+      ui.signLog = [entry, ...(ui.signLog || [])].slice(0, 8);
+      render();
+      try {
+        const signature = await base.sign(certId, data, opts);
+        Object.assign(entry, { status: 'done', size: Math.floor((String(signature).length * 3) / 4), signature });
+        return signature;
+      } catch (e) {
+        Object.assign(entry, { status: e?.code === 'E_CANCELLED' ? 'cancelled' : 'failed', error: e?.code || 'sign.error' });
+        throw e;
+      } finally {
+        entry.ms = Date.now() - entry.at;
+        render();
+      }
+    },
+  };
+}
+
 async function gismtSignIn(certId) {
   ui.signing = true;
   render();
   try {
-    await gismt.signIn({ signer: signer(), certId, ...gismtSteps(), user: session.user.id });
+    await gismt.signIn({ signer: signerFor(t('signature.log.gismt')), certId, ...gismtSteps(), user: session.user.id });
     await journal.append({ kind: 'session', action: 'gismtSignIn', user: session.user.id, cert: certId, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
     coordinator.status.kiz = 'unknown';
     toast(t('integrations.signedIn'));
