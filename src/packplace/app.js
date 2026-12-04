@@ -1153,7 +1153,7 @@ function renderLogin() {
   const users = cfg.users.filter((u) => !u.disabled);
   const pad = ui.pinUser ? el('div', { class: 'pin' }, [
     el('div', { class: 'pin__who' }, [el('span', { class: 'avatar avatar--lg', text: initials(ui.pinUser.name) }), el('b', { text: ui.pinUser.name })]),
-    el('div', { class: 'pin__dots', 'aria-label': t('login.pin') }, [0, 1, 2, 3, 4, 5].map((i) => el('span', { class: i < ui.pin.length ? 'is-on' : '' }))),
+    el('div', { class: 'pin__dots', 'aria-label': t('login.pin') }, Array.from({ length: Math.max(PIN_MIN, ui.pin.length) }, (_, i) => el('span', { class: i < ui.pin.length ? 'is-on' : '' }))),
     el('div', { class: 'pin__keys' }, ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'back', '0', 'ok'].map((k) => el('button', {
       class: `key${k === 'ok' ? ' key--ok' : ''}`, type: 'button',
       'aria-label': k === 'back' ? t('login.back') : k === 'ok' ? t('login.enter') : k,
@@ -1200,9 +1200,24 @@ async function pinKey(k) {
     ui.pin = '';
     rejectLocal('login.badPin');
     return;
-  } else if (ui.pin.length < 8) ui.pin += k;
+  } else if (ui.pin.length < PIN_MAX) {
+    ui.pin += k;
+    // Длину PIN место не знает (хранится только хэш), поэтому пробуем с четвёртой
+    // цифры: префикс длинного PIN с ним самим не совпадёт, так что ложного входа
+    // нет, а четырёхзначный PIN не требует нажимать «Войти». Ошибку показывает
+    // только «Войти» — иначе каждая цифра выглядела бы неверной попыткой.
+    if (ui.pin.length >= PIN_MIN) {
+      const user = ui.pinUser;
+      const typed = ui.pin;
+      render();
+      if (await checkPin(typed, user.pin) && ui.pinUser === user && ui.pin === typed) await login(user, 'pin');
+      return;
+    }
+  }
   render();
 }
+const PIN_MIN = 4;
+const PIN_MAX = 8;
 
 window.addEventListener('keydown', (e) => {
   if (view !== 'login' || !ui.pinUser) return;
