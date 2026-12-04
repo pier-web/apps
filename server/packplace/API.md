@@ -171,3 +171,86 @@ ReturnView = { returnId, orderId, externalId, marketplace, status, items: [{barc
 | `changed` | `{}` — что-то поменялось, консоли перечитать `/v1/state` |
 | `gismt.expiring` | `{expiresAt}` |
 | `workstation.revoked` | `{workstationId}` |
+
+## Уточнения реализации сервера (Go)
+
+Добавлено при реализации `server/packplace`; всё, что ниже, — часть контракта.
+
+**Роли токенов.** Токен несёт организацию и роль: `workstation` (токен места), `owner`,
+`admin`, `supervisor`, `auditor`, `signer`. Кто что вызывает:
+
+| Группа | Роли |
+| --- | --- |
+| аренды, шаги сборки, возвраты (открытие, позиции, КИЗ, состояние), `/v1/journal/{shift}`, `/v1/sync`, активация лицензии, `PATCH /v1/workstations/me` | `workstation` |
+| `/v1/state`, review, decision, поставки, `sync-now`, решение по возврату, `GET /v1/users` | `workstation`, `owner`, `admin`, `supervisor` (`/v1/state` и чтение заказов — ещё `auditor`) |
+| регистрация мест, отзыв, `PUT /v1/users`, интеграции, токены, лицензия (`PUT`), настройки организации | `owner`, `admin` |
+| `/v1/journal/search` | `owner`, `admin`, `supervisor`, `auditor` |
+| `/v1/gismt/auth-key`, `/v1/gismt/sign-in`, `POST /v1/documents/{id}/sign` | только `signer` |
+
+Старший смены на месте сборки работает токеном места (кто он — решает вход на месте);
+отдельные токены `supervisor`/`auditor`/`signer` выдаёт администратор.
+
+**Новые маршруты.**
+
+| Метод | Путь | Тело | Ответ |
+| --- | --- | --- | --- |
+| POST | `/v1/tokens` (админ) | `{role: 'admin'\|'supervisor'\|'auditor'\|'signer', name}` | `{token, userId, role}` — токен показывается один раз |
+| GET | `/v1/orgs/me` (админ) | — | организация, `signingKey` |
+| PATCH | `/v1/orgs/me` (админ) | `{name?, inn?, lang?, languages?, deferKizCheck?}` | организация |
+| PUT | `/v1/license` (админ) | `{license, signature}` | `{ok}` — подпись проверяется ключом издателя (`PACKPLACE_LICENSE_PUBKEY`), `orgId` должен совпасть: иначе `license.invalid` |
+| POST | `/v1/license/deactivate` | `{}` | `{ok}` — место освобождает лицензию (конец смены, замена ПК) |
+| PUT | `/v1/integrations/gismt` (админ) | `{enabled, sandbox}` | `{ok}` — включает ГИС МТ; токен приходит только через `sign-in` |
+| GET | `/healthz` | — | `{ok}`, без токена |
+
+**Организация и ключи.** `POST /v1/orgs` требует токен первичной настройки
+(`PACKPLACE_BOOTSTRAP_TOKEN`, облако) или токен Pier (локальный вариант, и только пока
+организации нет). `signingKey` в ответе — тот же `orgKey` (hex, 32 байта): ключ HMAC
+служебных штрихкодов; место получает его из `/v1/register` и `GET /v1/keys` (`orgKey`
+отдаётся только токенам мест и администраторов). В локальном варианте токен Pier работает
+как токен владельца единственной организации.
+
+**Статусы и коды сверх списка выше.** 403: `workstation.revoked` (в том числе токен
+отозванного места), `license.expired`, `license.missing`; 422: `request.invalid`
+(`params.field`), `license.invalid`, `doc.contentMismatch`; 404: `kiz.unknown`,
+`workstation.unknown`, `label.notFound`, `sticker.notFound`, `doc.unknown`,
+`return.unknown`, `return.unknownParcel`; 409: `order.notInReview`, `doc.notDraft`,
+`return.*`, `supply.*`, `journal.*`, `license.seatsExceeded`; 429 `rate.limited` — перебор
+кодов регистрации (10 в минуту с адреса). Ошибка внешней системы (WB, Ozon, ГИС МТ)
+наружу — 503 с кодом площадки (`http.500`, `net.unreachable` …), без тела ответа площадки.
+
+**Журнал.** `POST /v1/journal/{shift}`: поток — пара «место из токена, `{shift}`». Повторная
+отправка уже принятого префикса — не ошибка (клиент может повторять пачку после обрыва).
+`journal.chainBroken` — `params: {at, reason}` (`chain.prevMismatch`, `chain.hashMismatch`,
+`chain.seqMismatch`, `chain.tailMissing`); `journal.shrunk` — `params: {had, now}`: клиент прислал
+историю короче принятой. Хеш — SHA-256 hex канонического JSON записи без поля `hash`
+(ключи по UTF-16, как `Array.sort` в JS; строки как `JSON.stringify`). Ответ
+`/v1/journal/search` — массив записей (до 200), поиск по подстроке среди всех строковых
+значений записи плюс раскрытие кода КИЗ в `kizId` и кода стикера в `orderId`.
+`/v1/sync`: каждая запись должна нести `event.id`; конфликт — запись, чей
+`snapshot.ctx.orderId` указывает на отменённый заказ.
+
+**Лицензия.** `activate` принимает `{shift?}`; место занимает одну «единицу» на 16 часов
+или до `deactivate`; повтор того же места не занимает вторую. Истекшая лицензия действует ещё
+`graceDays`. Сборка (аренды, шаги, `complete`) лицензию не проверяет вовсе.
+`seats: 0` в ответе — проверка лицензии выключена (`PACKPLACE_LICENSE=off`, демо).
+
+**События.** Хранятся в таблице `events` на сутки; `changed` схлопывается в одну строку
+(всегда последняя). Свежее SSE-подключение без `Last-Event-ID` начинается «с этого момента».
+Каждый `id` — число; `lease.expired` пишет и фоновая уборка аренд.
+
+**`/v1/state`.** Окно — заказы, не завершённые, и завершённые за последние 48 часов; в `marking` нет
+`raw` (криптохвост КИЗ наружу не отдаётся); дополнительно `returns` и `documents` (без подписи).
+`heads` — только для токена места. `status`: `{integrations: {wb|ozon: online|degraded}, kiz, lastSync, lastError}`.
+
+**Пакетные аренды.** `instanceId` — `batch:<workstation>:<n>:<ms>`; `Sticker` в `stickers`
+несёт `orderId`; продление пакетной аренды (`renew`) — на её собственный срок. Первый
+экземпляр заказа из пакета: `POST /orders/{id}/items` с `op = <instanceId>:adopt` — аренда
+переходит к экземпляру процесса.
+
+**Документы ГИС МТ.** Содержимое `LP_RETURN` собирает сервер (`GET .../content`);
+`sign` с отличающимся `content` — `doc.contentMismatch`, чтобы в ГИС МТ не ушло не то, что
+подписано. Отправка — задача очереди `gismt.sendDocument` с ключом `doc:<id>`; после
+отправки задача остаётся `unknown` до запроса статуса (`accepted`/`rejected`).
+
+**`/v1/sync-now`** выполняет опрос синхронно и возвращает результат.
+

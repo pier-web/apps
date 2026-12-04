@@ -1,0 +1,4 @@
+*.db
+*.pem
+*.key
+.git

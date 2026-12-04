@@ -65,6 +65,9 @@ export function createEngine(o) {
   const meta = { ...(o.meta || {}) };
   const scanWindowMs = o.scanWindowMs ?? 300;
   const redact = o.redact || ((e) => e);
+  // Воспроизведение журнала (ТЗ 3.6): действия, эффекты и таймеры не исполняются —
+  // их результаты приходят из журнала теми же событиями, что были записаны.
+  const replay = !!o.replay;
 
   let instance = null;
   let stopped = false;
@@ -84,6 +87,11 @@ export function createEngine(o) {
     if (!event || !event.id || !event.type) throw new Error('event needs id and type');
     if (seenNow.has(event.id)) return;
     seenNow.add(event.id);
+    // Окно недавних id ограничено: за смену их десятки тысяч, а повтор события
+    // приходит рядом с оригиналом (дальнее — ловит instance.seen в снимке).
+    if (seenNow.size > 1024) seenNow.delete(seenNow.values().next().value);
+    // При воспроизведении внутренние события приходят снаружи — из журнала.
+    if (replay && event.source === 'engine') event = { ...event, source: 'engine', replayed: true };
     queue.push(event);
     if (!pumping) pumping = pump();
   }
@@ -451,7 +459,7 @@ export function createEngine(o) {
   }
 
   function runActivity(act, cause) {
-    if (stopped) return;
+    if (stopped || replay) return;
     if (act.kind === 'timers') return armTimers();
     if (act.kind === 'invoke') return track(runInvoke(act.entry));
     if (act.kind === 'execute') return track(runEffect(act.key, act.attempt));

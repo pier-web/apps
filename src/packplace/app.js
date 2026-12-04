@@ -282,6 +282,41 @@ function serverFetch(url, init) {
   return fetch(url, init);
 }
 
+/**
+ * Вызов сервера с токеном роли (облако): административные действия — токеном
+ * администратора, вход в ГИС МТ и подпись документов — токеном подписанта.
+ * Токены выдаёт администратор на сервере (POST /v1/tokens); на месте токен
+ * вводится один раз и хранится в хранилище ключей системы.
+ */
+async function serverCall(role, method, path, body) {
+  let token = await secrets.get(`token-${role}`);
+  if (!token) token = await askRoleToken(role);
+  if (!token) throw Object.assign(new Error('auth.required'), { code: 'auth.required' });
+  try {
+    return await httpTransport(serverFetch, cfg.coordinator.url, () => token)(method, path, body);
+  } catch (error) {
+    if (error.code === 'auth.required' || error.code === 'auth.forbidden') await secrets.delete(`token-${role}`);
+    throw error;
+  }
+}
+
+function askRoleToken(role) {
+  return new Promise((resolve) => {
+    const dlg = $('dialog');
+    dlg.replaceChildren(el('form', { method: 'dialog', class: 'sheet', onsubmit: async (e) => {
+      const value = new FormData(e.target).get('token')?.trim();
+      if (e.submitter?.value === 'ok' && value) { await secrets.set(`token-${role}`, value); resolve(value); } else resolve(null);
+    } }, [
+      el('h2', { text: t('roleToken.title', { role: t(`role.${role}`) }) }),
+      el('p', { class: 'hint', text: t('roleToken.how') }),
+      field(t('roleToken.label'), el('input', { name: 'token', type: 'password', autocomplete: 'off', required: true })),
+      el('div', { class: 'hstack' }, [el('button', { class: 'btn btn--primary', value: 'ok', text: t('common.save') }), el('button', { class: 'link', value: '', formnovalidate: true, text: t('common.cancel') })]),
+    ]));
+    dlg.onclose = () => resolve(null);
+    dlg.showModal();
+  });
+}
+
 /** Люди организации с сервера; кешируются в конфигурации, чтобы вход работал без связи. */
 async function refreshUsers() {
   try {
@@ -356,10 +391,9 @@ function gismtSteps() {
   if (cfg.demo) return demoGismtAuth();
   if (isRemote()) {
     // Токен ГИС МТ остаётся на сервере и на места сборщиков не попадает (ТЗ 6.5).
-    const call = httpTransport(serverFetch, cfg.coordinator.url, () => wsToken);
     return {
-      authKey: () => call('GET', '/v1/gismt/auth-key'),
-      exchange: async (uuid, signature) => ({ token: 'server', ...(await call('POST', '/v1/gismt/sign-in', { uuid, signature })) }),
+      authKey: () => serverCall('signer', 'GET', '/v1/gismt/auth-key'),
+      exchange: async (uuid, signature) => ({ token: 'server', ...(await serverCall('signer', 'POST', '/v1/gismt/sign-in', { uuid, signature })) }),
     };
   }
   return gismtAuth({ http: pierHttp(epwa), base: GISMT[cfg.integrations.gismt.env] || GISMT.production });
@@ -558,6 +592,8 @@ function startTimers() {
     if (ctx?.leaseId && engine.instance.status === 'active') coordinator.renew({ leaseId: ctx.leaseId }).catch(() => {});
   }, 2 * 60 * 1000));
   timers.push(setInterval(() => coordinator.expireLeases().catch(() => {}), 30 * 1000));
+  // Раз в час — вынести давно завершённое из рабочего состояния (память за долгую смену, ТЗ 8.4).
+  timers.push(setInterval(() => coordinator.prune?.().catch(() => {}), 3600 * 1000));
   timers.push(setInterval(() => coordinator.sync().catch(() => {}), cfg.demo ? 20 * 1000 : 60 * 1000));
   timers.push(setInterval(() => { if (supervisor && supervisor.until < Date.now()) { supervisor = null; render(); } }, 5000));
 }
@@ -576,6 +612,11 @@ async function login(user, how = 'card') {
   // администратор входит всегда, упаковщик — только в уже начатую смену.
   const lic = licenseNow();
   if (!canOpenShift(lic) && !shiftStarted() && roleRank[user.role] < 3) { rejectLocal(lic.reason || 'license.none'); return; }
+  // Облако: место занимает лицензию на смену (сервер считает одновременно активные места).
+  if (isRemote() && user.role === 'operator' && !shiftStarted()) {
+    try { await httpTransport(serverFetch, cfg.coordinator.url, () => wsToken)('POST', '/v1/license/activate', { shift: shift.id }); }
+    catch (e) { if (!e.network && /^license\./.test(e.code || '')) { rejectLocal(e.code); return; } }
+  }
   const switching = session && session.user.id !== user.id;
   session = { user, at: Date.now() };
   setLanguage(user.lang || cfg.org.lang);
@@ -604,6 +645,7 @@ async function endShift() {
   if (engine.instance?.state !== 'await_product') { toast(t('shift.endOnlyIdle')); return; }
   await journal.append({ kind: 'session', action: 'endShift', user: session?.user.id ?? null, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
   await coordinator.acceptHead({ workstation: cfg.workstation.id, shift: shift.id, hash: journal.head, count: journal.seq }).catch(() => {});
+  if (isRemote()) httpTransport(serverFetch, cfg.coordinator.url, () => wsToken)('POST', '/v1/license/deactivate', {}).catch(() => {});
   shift.closed = Date.now();
   await store.put('shift', shift);
   engine.stop();
@@ -1769,7 +1811,7 @@ async function coordinatorReload() {
 }
 
 async function loadWorkstations() {
-  try { ui.workstations = await httpTransport(serverFetch, cfg.coordinator.url, () => wsToken)('GET', '/v1/workstations'); }
+  try { ui.workstations = await serverCall('admin', 'GET', '/v1/workstations'); }
   catch (e) { toast(reasonText(e.code || 'net.unreachable')); }
   render();
 }
@@ -1852,7 +1894,8 @@ async function signDocumentNow(documentId, certId) {
   try {
     const content = coordinator.documentContent(documentId);
     const signature = await signer().sign(certId, content, { detached: true, name: t('docs.signName') });
-    await coordinator.signDocument({ documentId, signature, content, by: session.user.id });
+    if (isRemote()) await serverCall('signer', 'POST', `/v1/documents/${encodeURIComponent(documentId)}/sign`, { signature, content });
+    else await coordinator.signDocument({ documentId, signature, content, by: session.user.id });
     await journal.append({ kind: 'session', action: 'docSigned', document: documentId, user: session.user.id, cert: certId, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
     coordinator.runOutbox().catch(() => {});
     toast(t('docs.signed'));
@@ -1958,7 +2001,7 @@ function renderSettings() {
       ]),
       el('div', { class: 'hstack' }, [
         el('button', { class: 'btn btn--primary', type: 'button', onclick: async () => {
-          try { ui.regCode = await coordinator.registrationCode(); } catch (e) { toast(reasonText(e.code)); }
+          try { ui.regCode = await serverCall('admin', 'POST', '/v1/registration-codes', {}); } catch (e) { toast(reasonText(e.code)); }
           render();
         }, text: t('settings.regCode') }),
         el('button', { class: 'btn', type: 'button', onclick: loadWorkstations, text: t('settings.wsList') }),
@@ -1967,7 +2010,7 @@ function renderSettings() {
       ui.workstations && table([t('settings.wsName'), t('settings.wsLastSeen'), ''], ui.workstations.map((w) => [
         w.name || w.id, w.lastSeen ? fmtDateTime(w.lastSeen) : '—',
         w.revoked ? el('span', { class: 'status status--wrong', text: t('settings.revoked') })
-          : el('button', { class: 'btn btn--small', type: 'button', disabled: w.id === cfg.workstation.id, onclick: async () => { await coordinator.revokeWorkstation(w.id); await loadWorkstations(); }, text: t('settings.revoke') }),
+          : el('button', { class: 'btn btn--small', type: 'button', disabled: w.id === cfg.workstation.id, onclick: async () => { try { await serverCall('admin', 'POST', `/v1/workstations/${encodeURIComponent(w.id)}/revoke`, {}); } catch (e) { toast(reasonText(e.code)); } await loadWorkstations(); }, text: t('settings.revoke') }),
       ]), ''),
     ]),
     el('section', { class: 'box' }, [

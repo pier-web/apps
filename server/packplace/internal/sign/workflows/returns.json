@@ -1,0 +1,295 @@
+{
+  "id": "returns",
+  "version": 1,
+  "context": {
+    "parcel": "string?",
+    "returnId": "string?",
+    "barcode": "string?",
+    "kizId": "string?"
+  },
+  "initial": "await_parcel",
+  "states": {
+    "await_parcel": {
+      "prompt": "ret.scanParcel",
+      "icon": "label",
+      "commands": [
+        "NEXT_WORKFLOW",
+        "SUSPEND",
+        "END_SHIFT",
+        "LOGOUT"
+      ],
+      "on": {
+        "barcode.scanned": [
+          {
+            "guard": "scan.isLabel",
+            "target": "open_return",
+            "assign": {
+              "parcel": "event.payload.code"
+            }
+          },
+          {
+            "target": "await_parcel",
+            "signal": "wrong"
+          }
+        ]
+      }
+    },
+    "open_return": {
+      "prompt": "ret.finding",
+      "icon": "search",
+      "mode": "offline-safe",
+      "invoke": {
+        "action": "returns.open",
+        "input": {
+          "code": "ctx.parcel"
+        },
+        "timeoutMs": 5000,
+        "onSuccess": {
+          "target": "await_item",
+          "assign": {
+            "returnId": "result.returnId"
+          }
+        },
+        "onFailure": "no_parcel"
+      }
+    },
+    "no_parcel": {
+      "type": "error",
+      "prompt": "ret.noParcel",
+      "icon": "noOrder",
+      "commands": [
+        "NEXT_WORKFLOW",
+        "SUSPEND"
+      ],
+      "on": {
+        "barcode.scanned": [
+          {
+            "guard": "scan.isLabel",
+            "target": "open_return",
+            "assign": {
+              "parcel": "event.payload.code"
+            }
+          },
+          {
+            "target": "no_parcel",
+            "signal": "wrong"
+          }
+        ]
+      }
+    },
+    "await_item": {
+      "prompt": "ret.scanItem",
+      "icon": "product",
+      "commands": [
+        "ABORT"
+      ],
+      "on": {
+        "barcode.scanned": [
+          {
+            "guard": "scan.isProduct",
+            "target": "add_item",
+            "assign": {
+              "barcode": "event.payload.code"
+            }
+          },
+          {
+            "target": "await_item",
+            "signal": "wrong"
+          }
+        ],
+        "operator.command:ABORT": "close_return"
+      }
+    },
+    "add_item": {
+      "prompt": "pack.checking",
+      "icon": "search",
+      "invoke": {
+        "action": "returns.item",
+        "input": {
+          "returnId": "ctx.returnId",
+          "barcode": "ctx.barcode"
+        },
+        "timeoutMs": 5000,
+        "onSuccess": [
+          {
+            "guard": "return.needsKiz",
+            "target": "await_kiz"
+          },
+          {
+            "target": "await_condition"
+          }
+        ],
+        "onFailure": {
+          "target": "await_item",
+          "signal": "wrong"
+        }
+      }
+    },
+    "await_kiz": {
+      "prompt": "pack.scanKiz",
+      "icon": "kiz",
+      "commands": [
+        "ABORT"
+      ],
+      "on": {
+        "barcode.scanned": [
+          {
+            "guard": "kiz.wellFormed",
+            "target": "add_kiz",
+            "assign": {
+              "kizId": "event.payload.kizId"
+            }
+          },
+          {
+            "target": "await_kiz",
+            "signal": "wrong"
+          }
+        ],
+        "operator.command:ABORT": "close_return"
+      }
+    },
+    "add_kiz": {
+      "prompt": "pack.checkingKiz",
+      "icon": "kiz",
+      "invoke": {
+        "action": "returns.kiz",
+        "input": {
+          "returnId": "ctx.returnId",
+          "kizId": "ctx.kizId"
+        },
+        "timeoutMs": 5000,
+        "onSuccess": "await_condition",
+        "onFailure": {
+          "target": "await_kiz",
+          "signal": "wrong"
+        }
+      }
+    },
+    "await_condition": {
+      "prompt": "ret.condition",
+      "icon": "quarantine",
+      "commands": [
+        "GOOD",
+        "DEFECT",
+        "WRONG_ITEM"
+      ],
+      "on": {
+        "operator.command:GOOD": "set_good",
+        "operator.command:DEFECT": "set_defect",
+        "operator.command:WRONG_ITEM": "set_wrong",
+        "barcode.scanned": {
+          "target": "await_condition",
+          "signal": "wrong"
+        }
+      }
+    },
+    "set_good": {
+      "prompt": "pack.checking",
+      "icon": "search",
+      "invoke": {
+        "action": "returns.good",
+        "input": {
+          "returnId": "ctx.returnId"
+        },
+        "onSuccess": "to_quarantine",
+        "onFailure": "await_condition"
+      }
+    },
+    "set_defect": {
+      "prompt": "pack.checking",
+      "icon": "search",
+      "invoke": {
+        "action": "returns.defect",
+        "input": {
+          "returnId": "ctx.returnId"
+        },
+        "onSuccess": "to_quarantine",
+        "onFailure": "await_condition"
+      }
+    },
+    "set_wrong": {
+      "prompt": "pack.checking",
+      "icon": "search",
+      "invoke": {
+        "action": "returns.wrong",
+        "input": {
+          "returnId": "ctx.returnId"
+        },
+        "onSuccess": "to_quarantine",
+        "onFailure": "await_condition"
+      }
+    },
+    "to_quarantine": {
+      "prompt": "ret.toQuarantine",
+      "icon": "quarantine",
+      "commands": [
+        "ABORT"
+      ],
+      "on": {
+        "barcode.scanned": [
+          {
+            "guard": "scan.isProduct",
+            "target": "add_item",
+            "assign": {
+              "barcode": "event.payload.code"
+            }
+          },
+          {
+            "guard": "scan.isLabel",
+            "target": "close_return"
+          },
+          {
+            "target": "to_quarantine",
+            "signal": "wrong"
+          }
+        ],
+        "operator.command:ABORT": "close_return"
+      }
+    },
+    "close_return": {
+      "prompt": "pack.finishing",
+      "icon": "search",
+      "invoke": {
+        "action": "returns.close",
+        "input": {
+          "returnId": "ctx.returnId"
+        },
+        "onSuccess": "done",
+        "onFailure": "done"
+      }
+    },
+    "done": {
+      "type": "final",
+      "signal": "done",
+      "prompt": "ret.done"
+    }
+  },
+  "messages": {
+    "en": {
+      "ret.scanParcel": "Scan the label of the returned parcel",
+      "ret.finding": "Finding the order…",
+      "ret.noParcel": "No shipped order with this label. Scan another parcel",
+      "ret.scanItem": "Scan an item from the parcel",
+      "ret.condition": "Assess the item: scan GOOD, DEFECT or WRONG ITEM",
+      "ret.toQuarantine": "Put the item in quarantine. Scan the next item, or the parcel label to finish",
+      "ret.done": "Return registered",
+      "pack.checking": "Checking…",
+      "pack.scanKiz": "Scan the marking code",
+      "pack.checkingKiz": "Checking the code…",
+      "pack.finishing": "Finishing…"
+    },
+    "ru": {
+      "ret.scanParcel": "Отсканируйте стикер возвращённого отправления",
+      "ret.finding": "Ищу заказ…",
+      "ret.noParcel": "Отгруженного заказа с этим стикером нет. Отсканируйте другое отправление",
+      "ret.scanItem": "Отсканируйте товар из отправления",
+      "ret.condition": "Оцените товар: отсканируйте «Годен», «Брак» или «Не тот товар»",
+      "ret.toQuarantine": "Положите товар в карантин. Отсканируйте следующий товар или стикер отправления, чтобы закончить",
+      "ret.done": "Возврат принят",
+      "pack.checking": "Проверяю…",
+      "pack.scanKiz": "Отсканируйте код маркировки",
+      "pack.checkingKiz": "Проверяю код…",
+      "pack.finishing": "Завершаю…"
+    }
+  }
+}

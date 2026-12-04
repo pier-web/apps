@@ -1,0 +1,48 @@
+# Облачный вариант: координатор + PostgreSQL.
+#
+#   cp .env.example .env   # заполните значения (см. README.md)
+#   docker compose up -d --build
+#
+# Две роли в базе: packplace — владелец схемы (миграции, создаёт роль packplace_app
+# и политики RLS), packplace_app — под ней работает сервер; на ней RLS действует.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: packplace
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?задайте DB_PASSWORD}
+      POSTGRES_DB: packplace
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U packplace -d packplace"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  packplace:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PACKPLACE_DATABASE_URL: postgres://packplace_app:${APP_PASSWORD:?задайте APP_PASSWORD}@db:5432/packplace?sslmode=disable
+      PACKPLACE_MIGRATE_URL: postgres://packplace:${DB_PASSWORD}@db:5432/packplace?sslmode=disable
+      PACKPLACE_APP_PASSWORD: ${APP_PASSWORD}
+      PACKPLACE_SECRET_KEY: ${SECRET_KEY:?задайте SECRET_KEY (openssl rand -base64 32)}
+      PACKPLACE_BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:?задайте BOOTSTRAP_TOKEN}
+      PACKPLACE_PUBLIC_URL: ${PUBLIC_URL:-}
+      PACKPLACE_LICENSE_PUBKEY: ${LICENSE_PUBKEY:-}
+      PACKPLACE_LICENSE: ${LICENSE_MODE:-}
+      PACKPLACE_DEMO: ${DEMO:-}
+    volumes:
+      - keys:/data
+    ports:
+      # TLS — на прокси перед сервером (ТЗ 8.3); наружу порт не открывайте.
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  pgdata:
+  keys:

@@ -46,12 +46,12 @@ export function memoryStore(initial = {}) {
       const lines = logs.get(stream);
       lines[index] = enc({ ...JSON.parse(lines[index]), ...patch });
     },
-    /** Тесты: копия того, что пережило бы аварию. */
+    /** Тесты: копия того, что пережило бы аварию — строки как есть, вместе с оборванной. */
     snapshot() {
-      return memoryStore({
-        docs: Object.fromEntries([...docs].map(([k, v]) => [k, JSON.parse(v)])),
-        logs: Object.fromEntries([...logs].map(([k, v]) => [k, v.map((l) => JSON.parse(l))])),
-      });
+      const copy = memoryStore();
+      for (const [k, v] of docs) copy.raw.docs.set(k, v);
+      for (const [k, v] of logs) copy.raw.logs.set(k, v.slice());
+      return copy;
     },
     raw: { docs, logs },
   };

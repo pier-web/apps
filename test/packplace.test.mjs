@@ -930,3 +930,77 @@ test('module 2 needs no change in core and devices: they never mention it', asyn
     assert.ok(!/production|prod\.|marketplace\.js|wildberries|ozon/i.test(text.replace(/\/\/.*$/gm, '')), `${name} mentions a module`);
   }
 });
+
+// ---------- НФТ: воспроизведение, отключения питания ----------
+
+test('replay: a recorded shift replays on the current engine without any external system', async () => {
+  const { replayJournal, replayEnv } = await import('../src/packplace/replay.js');
+  const { WORKFLOWS } = await import('../src/packplace/workflows.js');
+  const rig = await makeRig();
+  await rig.start();
+  await rig.scan(P(3).barcode); await rig.scan(kizFor(3));
+  await rig.scan(P(4).barcode); // не из заказа
+  await rig.scan(P(1).barcode); await rig.scan(kizFor(1));
+  await rig.scan(P(1).barcode); await rig.scan(kizFor(1, 1));
+  await rig.command('REPRINT');
+  await rig.scan(rig.stickerOf(rig.ctx.orderId));
+  await rig.start();
+  await rig.scan(P(4).barcode);
+  rig.clock.advance(120000); await rig.engine.settled();
+  await rig.supervisorCommand('RESOLVE');
+  const records = await rig.store.read(rig.stream);
+  const r = await replayJournal(records, {
+    definitionFor: (w) => Object.values(WORKFLOWS).find((d) => d.id === w.id && d.version === w.version),
+    registryFor: (_def, env) => registry(env),
+    env: replayEnv(),
+  });
+  assert.equal(r.ok, true, JSON.stringify(r.mismatch));
+  assert.ok(r.compared > 15);
+  // Изменённый процесс даёт расхождение — релиз блокируется.
+  const changed = clone(fbsPacking);
+  changed.states.await_item.on['barcode.scanned'][1] = { target: 'no_order', signal: 'wrong' };
+  const bad = await replayJournal(records, { definitionFor: () => changed, registryFor: (_d, env) => registry(env), env: replayEnv() });
+  assert.equal(bad.ok, false);
+});
+
+test('100 power cuts at random moments, torn last write included: no confirmed step lost, no double print', async () => {
+  const { lastSnapshot } = await import('../src/packplace/engine.js');
+  let seed = 7;
+  const rand = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  for (let run = 0; run < 100; run++) {
+    const rig = await makeRig();
+    // «Питание пропадает» после N-й записи журнала; последняя запись может оборваться посередине.
+    const cutAfter = 2 + rand(9);
+    const torn = rand(2) === 1;
+    const appendReal = rig.store.append.bind(rig.store);
+    let count = 0;
+    let dead = false;
+    rig.store.append = async (stream, record) => {
+      if (dead) throw new Error('power off');
+      if (stream === rig.stream && ++count > cutAfter) {
+        dead = true;
+        if (torn) rig.store.raw.logs.get(stream).push(JSON.stringify(record).slice(0, 40));
+        throw new Error('power off');
+      }
+      return appendReal(stream, record);
+    };
+    await rig.start().catch(() => {});
+    const confirmed = [];
+    for (const code of [P(1).barcode, kizFor(1), null]) {
+      try { await rig.scan(code ?? rig.stickerOf(rig.ctx?.orderId)); } catch { /* питания нет */ }
+    }
+    for (const r of rig.journal.records()) confirmed.push(r.hash);
+    const printedBefore = rig.printer.jobs.length;
+    const disk = rig.crash();
+    const after = await makeRig({ store: disk, clock: rig.clock, resume: true, orgKey: rig.orgKey });
+    const onDisk = await disk.read(rig.stream);
+    for (const h of confirmed) assert.ok(onDisk.some((r) => r.hash === h), `run ${run}: confirmed record lost`);
+    // Этикетка печатается не больше одного раза за всё время: если она ушла на
+    // принтер до отключения, после перезапуска — только сверка сканом.
+    assert.ok(printedBefore + after.printer.jobs.length <= 1, `run ${run}: label printed twice (before ${printedBefore}, after ${after.printer.jobs.length})`);
+    // Ушедшая на принтер этикетка при оборванной записи результата — это unknown:
+    // после перезапуска процесс ждёт скан этикетки, а не печатает снова.
+    const last = onDisk.at(-1);
+    if (printedBefore && last && lastSnapshot(onDisk, last.instance)?.state === 'print_label') assert.equal(after.state, 'verify_label', `run ${run}`);
+  }
+});

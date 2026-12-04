@@ -33,19 +33,29 @@ export async function hashRecord(record) {
  * Писатель потока: последовательные append (следующая запись ждёт фиксации
  * предыдущей), seq и цепочка хешей.
  */
-export async function openJournal(store, stream) {
+export const MEMORY_TAIL = 2000;
+
+/**
+ * В памяти держится только хвост журнала (MEMORY_TAIL записей): смена в 12 часов
+ * — это десятки тысяч записей, а рост памяти за смену ограничен (ТЗ 8.4).
+ * Восстановление берёт последний снимок экземпляра — он всегда в хвосте;
+ * поиск и проверка цепочки читают журнал с диска (all()).
+ */
+export async function openJournal(store, stream, { tail: keep = MEMORY_TAIL } = {}) {
   const existing = await store.read(stream);
   let head = existing.length ? existing[existing.length - 1].hash : GENESIS;
   let seq = existing.length ? existing[existing.length - 1].seq : 0;
   let tail = Promise.resolve();
-  const records = existing;
+  const records = existing.slice(-keep);
 
   return {
     stream,
     get head() { return head; },
     get seq() { return seq; },
-    /** Все записи потока (в памяти — то же, что на диске). */
+    /** Хвост журнала в памяти. */
     records() { return records; },
+    /** Весь журнал — с диска. */
+    all() { return store.read(stream); },
     append(body) {
       const run = tail.then(async () => {
         const record = { ...body, seq: seq + 1, prev: head };
@@ -56,6 +66,7 @@ export async function openJournal(store, stream) {
         seq = record.seq;
         head = record.hash;
         records.push(record);
+        if (records.length > keep * 1.5) records.splice(0, records.length - keep);
         return record;
       });
       tail = run.catch(() => {});

@@ -42,6 +42,7 @@ function emptyState() {
     registrations: {},
     counters: { assembled: 0 },
     returns: {},      // id → возврат (ТЗ 6.7)
+    usedCis: {},      // cis → orderId: коды вынесенных заказов (уникальность КИЗ остаётся)
     documents: {},    // id → документ ГИС МТ на подпись и отправку
   };
 }
@@ -325,7 +326,7 @@ export async function openCoordinator(o) {
     // Повтор того же шага после аварии: КИЗ уже привязан этим шагом.
     if (op && pre?.ops?.includes(op)) return mutate((s) => leaseResult(s, requireLease(s, orderId, leaseId), s.leases[leaseId]));
     const dupGlobal = Object.values(state.marking).find((m) => m.cis === cis && m.orderId !== orderId && m.status !== 'quarantine');
-    if (dupGlobal) throw new CoordError('kiz.used', { cis });
+    if (dupGlobal || state.usedCis?.[cis]) throw new CoordError('kiz.used', { cis });
     if (pre?.units.some((u) => u.kizId && state.marking[u.kizId]?.cis === cis)) throw new CoordError('kiz.duplicateInOrder', { cis });
     let check = null;
     let deferred = false;
@@ -338,7 +339,7 @@ export async function openCoordinator(o) {
     const out = await mutate((s) => {
       const order = requireLease(s, orderId, leaseId);
       if (op && order.ops.includes(op)) return leaseResult(s, order, s.leases[leaseId]);
-      if (Object.values(s.marking).some((m) => m.cis === cis && m.status !== 'quarantine')) throw new CoordError('kiz.used', { cis });
+      if (s.usedCis?.[cis] || Object.values(s.marking).some((m) => m.cis === cis && m.status !== 'quarantine')) throw new CoordError('kiz.used', { cis });
       const unit = order.units.find((u) => !u.kizId && productOf(s, u.barcode)?.marked);
       if (!unit) throw new CoordError('kiz.notExpected');
       const product = productOf(s, unit.barcode);
@@ -574,6 +575,37 @@ export async function openCoordinator(o) {
       return JSON.stringify({ trade_participant_inn: state.org.inn, return_type: 'RETAIL_RETURN', products: doc.cises.map((cis) => ({ ki: cis, paid: false })) });
     }
     return JSON.stringify(doc.body || {});
+  }
+
+  /**
+   * Вынести завершённое из рабочего состояния (ТЗ 8.4: память и скорость за
+   * долгую смену): отгруженные и отменённые заказы старше olderThanMs, их
+   * стикеры, разобранные возвраты, выполненные задачи очереди. Коды маркировки
+   * вынесенных заказов остаются в usedCis — повтор КИЗ по-прежнему ловится.
+   * История — в журналах смен, а не здесь.
+   */
+  async function prune({ olderThanMs = 24 * 3600 * 1000 } = {}) {
+    const removed = [];
+    await mutate((s) => {
+      const limit = now() - olderThanMs;
+      for (const [id, order] of Object.entries(s.orders)) {
+        const at = order.cancelledAt || order.completedAt || 0;
+        if (!['shipped', 'cancelled'].includes(order.status) || at > limit || order.review) continue;
+        for (const [kid, m] of Object.entries(s.marking)) {
+          if (m.orderId !== id || m.status === 'quarantine') continue;
+          s.usedCis[m.cis] = id;
+          delete s.marking[kid];
+        }
+        delete s.orders[id];
+        removed.push(id);
+      }
+      for (const [k, c] of Object.entries(s.kizCache)) if (c.at < limit) delete s.kizCache[k];
+      s.outbox = s.outbox.filter((t) => t.status !== 'completed' || t.createdAt > limit);
+      for (const [id, sup] of Object.entries(s.supplies)) if (sup.status === 'closed' && sup.closedAt < limit) delete s.supplies[id];
+      for (const [id, r] of Object.entries(s.returns)) if (r.status === 'resolved' && r.at < limit) delete s.returns[id];
+    });
+    for (const id of removed) await o.store.put(`sticker-${id}`, null);
+    return removed.length;
   }
 
   // ---------- Отмены ----------
@@ -836,7 +868,7 @@ export async function openCoordinator(o) {
     returnOf: (id) => (state.returns[id] ? returnView(state, state.returns[id]) : null),
     setDocumentSender(sender) { documentSender = sender; },
     // интеграции
-    sync, runOutbox,
+    sync, runOutbox, prune,
     // рабочие места
     registrationCode, registerWorkstation, revokeWorkstation, acceptHead,
     // данные

@@ -648,6 +648,13 @@ const en = {
   'reason.prod.unknownProduct': "Unknown product",
   'reason.prod.otherMark': "That is not the mark of this product",
   'reason.prod.noCodes': "No marking codes left for this product",
+  'roleToken.title': "Server token: {role}",
+  'roleToken.how': "This action on the organisation server needs a role token. The administrator issues it on the server; it is entered once and kept in the system key store of this computer.",
+  'roleToken.label': "Token",
+  'reason.auth.required': "The server did not accept the token",
+  'reason.auth.forbidden': "Not enough rights on the server",
+  'reason.license.missing': "The organisation has no licence on the server",
+  'reason.license.invalid': "The licence file does not match",
 };
 
 const ru = {
@@ -1295,6 +1302,13 @@ const ru = {
   'reason.prod.unknownProduct': "Неизвестное изделие",
   'reason.prod.otherMark': "Это не маркировка этого изделия",
   'reason.prod.noCodes': "Коды маркировки для этого изделия закончились",
+  'roleToken.title': "Токен сервера: {role}",
+  'roleToken.how': "Для этого действия на сервере организации нужен токен роли. Его выдаёт администратор на сервере; вводится один раз и хранится в хранилище ключей системы этого компьютера.",
+  'roleToken.label': "Токен",
+  'reason.auth.required': "Сервер не принял токен",
+  'reason.auth.forbidden': "Не хватает прав на сервере",
+  'reason.license.missing': "У организации нет лицензии на сервере",
+  'reason.license.invalid': "Файл лицензии не подходит",
 };
 
 export const STRINGS = { en, ru };
