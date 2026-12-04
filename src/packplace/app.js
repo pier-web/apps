@@ -283,7 +283,7 @@ async function boot() {
   if (cfg.demo && gismt.status().state === 'none') {
     // Готовый сеанс демо-ЧЗ — примерной подписью: проверка кодов работает сразу,
     // а настоящий вход ключом пользователя доступен на вкладке «Подпись».
-    await gismt.signIn({ signer: demoSigner(), certId: 'demo-cpro', ...demoGismtAuth(), user: 'U5' });
+    await gismt.signIn({ signer: demoSigner(), certId: 'demo-cpro', ...demoGismtAuth(), user: 'U5', demo: true });
   }
   if (isRemote()) {
     // Облачный координатор (ТЗ 2.4): аренды, токены площадок и ГИС МТ — на сервере.
@@ -2158,18 +2158,22 @@ function renderSignature() {
   const left = st.expiresAt ? st.expiresAt - Date.now() : 0;
   const leftText = st.expiresAt ? t('signature.left', { h: Math.max(0, Math.floor(left / 3600000)), m: Math.max(0, Math.floor((left % 3600000) / 60000)) }) : '';
   const chosen = certs?.find((c) => c.id === ui.certId) || certs?.find((c) => c.valid);
+  // «Продлить» — только действующий настоящий вход. Истёкший сеанс продлевать
+  // нечего, а учебный сеанс демо входом не был вовсе.
+  const signedIn = !st.demo && (st.state === 'online' || st.state === 'expiring');
+  const stateKey = st.demo && st.state !== 'none' ? 'demo' : st.state;
   return [
     el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.signature') })]),
     el('section', { class: `box box--wide gis gis--${st.state}` }, [
       el('div', { class: 'gis__head' }, [
         el('span', { class: `dev dev--${st.state === 'online' ? 'ready' : st.state === 'none' ? 'idle' : 'degraded'}` }, [icon('kiz', 22)]),
         el('div', {}, [
-          el('b', { text: t(`signature.state.${st.state}`) }),
-          el('div', { class: 'muted', text: st.expiresAt ? `${t('signature.until', { time: fmtDateTime(st.expiresAt) })} · ${leftText}` : t('signature.noSession') }),
-          st.by && el('div', { class: 'muted', text: t('signature.by', { name: userName(st.by) }) }),
+          el('b', { text: t(`signature.state.${stateKey}`) }),
+          el('div', { class: 'muted', text: st.demo ? t('signature.demoNote') : st.expiresAt ? `${t('signature.until', { time: fmtDateTime(st.expiresAt) })} · ${leftText}` : t('signature.noSession') }),
+          st.by && !st.demo && el('div', { class: 'muted', text: t('signature.by', { name: userName(st.by) }) }),
         ]),
       ]),
-      st.state === 'expiring' && el('p', { class: 'banner banner--bad', text: t('signature.expiringNote') }),
+      !st.demo && st.state === 'expiring' && el('p', { class: 'banner banner--bad', text: t('signature.expiringNote') }),
       st.state === 'expired' && el('p', { class: 'banner banner--bad', text: t('signature.expiredNote') }),
       el('p', { class: 'hint', text: t('signature.how') }),
     ]),
@@ -2197,7 +2201,7 @@ function renderSignature() {
           ]),
         ]))),
     el('div', { class: 'hstack' }, [
-      el('button', { class: 'btn btn--primary', type: 'button', disabled: !(canSign && chosen?.valid) || ui.signing, onclick: () => gismtSignIn(chosen.id), text: ui.signing ? t('signature.signing') : st.state === 'none' ? t('signature.signIn') : t('signature.renew') }),
+      el('button', { class: 'btn btn--primary', type: 'button', disabled: !(canSign && chosen?.valid) || ui.signing, onclick: () => gismtSignIn(chosen.id), text: ui.signing ? t('signature.signing') : signedIn ? t('signature.renew') : t('signature.signIn') }),
       // Список не очищается на время обновления: страница не схлопывается и не прыгает.
       el('button', { class: 'btn', type: 'button', disabled: !!ui.certsLoading, onclick: () => loadCertificates(), text: ui.certsLoading ? t('signature.loading') : t('signature.refresh') }),
       st.state !== 'none' && canSign && el('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => { await gismt.signOut(); render(); }, text: t('signature.signOut') }),

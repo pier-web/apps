@@ -149,7 +149,7 @@ export function gismtSession({ secrets, clock = realClock, warnBeforeMs = WARN_B
       return api.status();
     },
     status() {
-      return { state: stateOf(current), expiresAt: current?.expiresAt ?? null, warnAt: current ? current.expiresAt - warnBeforeMs : null, cert: current?.cert ?? null, by: current?.by ?? null, at: current?.at ?? null };
+      return { state: stateOf(current), expiresAt: current?.expiresAt ?? null, warnAt: current ? current.expiresAt - warnBeforeMs : null, cert: current?.cert ?? null, by: current?.by ?? null, at: current?.at ?? null, demo: !!current?.demo };
     },
     /** Токен для запросов; истёкший не отдаётся. */
     token() {
@@ -159,11 +159,13 @@ export function gismtSession({ secrets, clock = realClock, warnBeforeMs = WARN_B
      * Вход: получить данные → подписать выбранным сертификатом → обменять на токен.
      * authKey() → { uuid, data }, exchange(uuid, signature) → { token, expiresAt }.
      */
-    async signIn({ signer, certId, authKey, exchange, user }) {
+    async signIn({ signer, certId, authKey, exchange, user, demo = false }) {
       const { uuid, data } = await authKey();
       const signature = await signer.sign(certId, data, { detached: false, name: 'ГИС МТ' });
       const { token, expiresAt } = await exchange(uuid, signature);
-      current = { token, expiresAt, cert: certId, by: user ?? null, at: clock.now() };
+      // demo — учебный сеанс демо-режима: входа в настоящий Честный знак не было,
+      // и интерфейс обязан говорить это прямо, а не «вход выполнен».
+      current = { token, expiresAt, cert: certId, by: user ?? null, at: clock.now(), ...(demo ? { demo: true } : {}) };
       await secrets.set('gismt-session', JSON.stringify(current));
       schedule();
       onChange(api.status());
