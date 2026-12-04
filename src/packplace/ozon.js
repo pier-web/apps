@@ -35,7 +35,8 @@ export function ozon({ clientId, apiKey, http, base = BASE }) {
           const it = bySku.get(x.sku) || {};
           if (it.id) productIds.set(x.sku, it.id);
           const barcode = (it.barcodes || [])[0] || String(x.sku);
-          return { barcode, gtin: barcode.padStart(14, '0'), name: x.name, sku: x.offer_id, marked: !!x.is_marking || !!it.is_marking, ozonSku: x.sku, productId: it.id };
+          const photo = [].concat(it.primary_image || it.images || [])[0] || null;
+          return { barcode, gtin: barcode.padStart(14, '0'), name: x.name, sku: x.offer_id, marked: !!x.is_marking || !!it.is_marking, ozonSku: x.sku, productId: it.id, photo };
         });
         return {
           externalId: p.posting_number,

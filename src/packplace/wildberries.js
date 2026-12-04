@@ -12,17 +12,37 @@ import { HttpError } from './http.js';
 
 const BASE = 'https://marketplace-api.wildberries.ru';
 
-export function wildberries({ token, http, base = BASE, stickerType = 'zplv', width = 58, height = 40 }) {
+export function wildberries({ token, http, base = BASE, contentBase = 'https://content-api.wildberries.ru', stickerType = 'zplv', width = 58, height = 40 }) {
   const req = (path, opts = {}) => http(`${base}${path}`, { ...opts, headers: { Authorization: token, ...(opts.headers || {}) } });
   const supplyIdOf = (supply) => {
     if (!supply?.externalId) throw new HttpError('supply.notCreated', { definite: true });
     return supply.externalId;
   };
+  /**
+   * Фото карточек (ТЗ 5.1) — Content API: карточки по nmID, кеш на время работы.
+   * Без фото сборка не страдает, поэтому ошибка здесь не ошибка опроса.
+   */
+  const photoCache = new Map();
+  async function cardPhotos(nmIds) {
+    const missing = [...new Set(nmIds)].filter((id) => !photoCache.has(id));
+    for (const nmID of missing.slice(0, 100)) {
+      try {
+        const r = await http(`${contentBase}/content/v2/get/cards/list`, {
+          method: 'POST', headers: { Authorization: token },
+          body: { settings: { cursor: { limit: 1 }, filter: { textSearch: String(nmID), withPhoto: 1 } } },
+        });
+        const card = (r?.cards || []).find((c) => c.nmID === nmID);
+        photoCache.set(nmID, card?.photos?.[0]?.c246x328 || card?.photos?.[0]?.big || null);
+      } catch { photoCache.set(nmID, null); }
+    }
+    return photoCache;
+  }
   return {
     id: 'wb',
     name: 'Wildberries',
     async fetchNewOrders() {
       const { orders = [] } = (await req('/api/v3/orders/new')) || {};
+      const photos = await cardPhotos(orders.map((o) => o.nmId).filter(Boolean));
       return orders.map((o) => {
         const barcode = (o.skus || [])[0] || '';
         return {
@@ -36,6 +56,7 @@ export function wildberries({ token, http, base = BASE, stickerType = 'zplv', wi
             gtin: barcode.padStart(14, '0'),
             name: o.article || String(o.nmId || ''),
             sku: o.article || null,
+            photo: photos.get(o.nmId) || null,
             // requiredMeta: ['sgtin'] — WB требует КИЗ для этого задания.
             marked: (o.requiredMeta || []).includes('sgtin'),
           }],

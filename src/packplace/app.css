@@ -145,6 +145,8 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 84px; }
 .op__stack { display: flex; flex-direction: column; gap: 12px; inline-size: min(720px, 100%); }
 .order { display: flex; gap: 18px; align-items: center; padding: 16px; border-radius: 18px; background: color-mix(in srgb, var(--bg) 78%, transparent); border: 1px solid var(--edge); }
 .photo { flex: none; display: grid; place-items: center; inline-size: 104px; block-size: 104px; border-radius: 14px; background: linear-gradient(145deg, hsl(var(--hue) 55% 62%), hsl(calc(var(--hue) + 30) 50% 42%)); color: #fff; font: 700 30px/1 var(--font-display); }
+.photo img { inline-size: 100%; block-size: 100%; object-fit: cover; border-radius: inherit; }
+.photo { overflow: hidden; }
 .order__text { display: flex; flex-direction: column; gap: 6px; min-inline-size: 0; }
 .order__name { font: 700 30px/1.15 var(--font-display); }
 .order__meta { font-size: 22px; color: var(--fg-2); }

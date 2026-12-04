@@ -16,7 +16,8 @@ import { openRemoteCoordinator, httpTransport } from './remote.js';
 import { registry, labelPreparer } from './marketplace.js';
 import { WORKFLOWS } from './workflows.js';
 import { openDefinitions } from './definitions.js';
-import { makeEvent } from './events.js';
+import { verifyLicense, licenseState, canOpenShift } from './license.js';
+import { makeEvent, toBase64 } from './events.js';
 import { intake, openMarking, redactEvent } from './intake.js';
 import { COMMANDS, commandToken, cardToken, newOrgKey, randomId, hashPin, checkPin } from './tokens.js';
 import { createTranslator, pseudoCatalog } from './i18n.js';
@@ -157,7 +158,7 @@ let idleTimer = null;
 function defaultConfig() {
   return {
     version: 1,
-    org: { id: randomId(6), name: '', inn: '', lang: deviceLang === 'ru' ? 'ru' : 'en', languages: ['ru', 'en'], settings: { deferKizCheck: false, idleMinutes: 10, scanWindowMs: 300 } },
+    org: { id: randomId(6), createdAt: Date.now(), name: '', inn: '', lang: deviceLang === 'ru' ? 'ru' : 'en', languages: ['ru', 'en'], settings: { deferKizCheck: false, idleMinutes: 10, scanWindowMs: 300 } },
     users: [],
     workstation: { id: 'WS1', name: '', accepts: 'any', warehouse: null, scanners: [], printer: null, printerConfig: { ...DEFAULT_PRINTER } },
     integrations: { wb: { enabled: false }, ozon: { enabled: false, clientId: '' }, gismt: { enabled: false, env: 'production' } },
@@ -228,6 +229,7 @@ async function boot() {
   marking = await openMarking(store);
   coordinator.subscribe(onCoordinatorEvent);
 
+  await loadLicense();
   await connectDevices();
   await openShift();
   await startEngine();
@@ -359,6 +361,35 @@ async function openShift() {
 }
 
 let definitions = null;
+let license = null;          // проверенная лицензия или null
+
+async function loadLicense() {
+  if (cfg.demo) { license = null; return; }
+  if (isRemote()) {
+    try {
+      const file = await httpTransport(serverFetch, cfg.coordinator.url, () => wsToken)('GET', '/v1/license');
+      if (await verifyLicense(file)) { cfg.license = file; cfg.licenseCheck = Date.now(); await saveConfig(); }
+    } catch { /* без связи — прежний файл и его офлайн-срок */ }
+  } else if ((await verifyLicense(cfg.license))?.checkUrl && epwa?.net && Date.now() - (cfg.licenseCheck || 0) > 86400000) {
+    // Периодическая онлайн-проверка (ТЗ 2.4): по адресу лежит актуальный подписанный файл.
+    try {
+      const r = await epwa.net.fetch((await verifyLicense(cfg.license)).checkUrl, { timeout: 15 });
+      const fresh = r.status === 200 ? JSON.parse(await r.text()) : null;
+      if (fresh && (await verifyLicense(fresh))?.orgId === cfg.org.id) cfg.license = fresh;
+      cfg.licenseCheck = Date.now();
+      await saveConfig();
+    } catch { /* следующая попытка — при следующем запуске */ }
+  }
+  license = await verifyLicense(cfg.license);
+}
+
+function licenseNow() {
+  if (cfg.demo) return { state: 'valid', seats: 99, demo: true };
+  return licenseState(license, { orgId: cfg.org.id, lastCheck: cfg.licenseCheck ?? null, createdAt: cfg.org.createdAt ?? cfg.createdAt ?? null });
+}
+
+/** Смена уже начата: в ней входил кто-то из упаковщиков — её доработают и без лицензии. */
+const shiftStarted = () => journal.records().some((r) => r.kind === 'session' && r.action === 'login' && cfg.users.find((u) => u.id === r.user)?.role === 'operator');
 
 /** Процессы этого места (ТЗ 5.3): по умолчанию «от товара» и «от задания». */
 const stationWorkflows = () => (cfg.workstation.workflows?.length ? cfg.workstation.workflows : ['fbs-packing', 'fbs-by-task']).filter((id) => definitions.get(id));
@@ -467,6 +498,10 @@ function touchIdle() {
 // ---------- Вход ----------
 async function login(user, how = 'card') {
   sound.unlock();
+  // Истёкшая подписка не прерывает начатую смену и не закрывает данные (ТЗ 9.1):
+  // администратор входит всегда, упаковщик — только в уже начатую смену.
+  const lic = licenseNow();
+  if (!canOpenShift(lic) && !shiftStarted() && roleRank[user.role] < 3) { rejectLocal(lic.reason || 'license.none'); return; }
   const switching = session && session.user.id !== user.id;
   session = { user, at: Date.now() };
   setLanguage(user.lang || cfg.org.lang);
@@ -1001,7 +1036,7 @@ function renderOperator() {
 
   const current = order ? (order.items.find((it) => it.barcode === inst.ctx.barcode) || order.items[0]) : null;
   const card = current ? el('section', { class: 'order' }, [
-    el('div', { class: 'photo', style: `--hue:${current.product?.hue ?? 210}` }, el('span', { text: initials(productName(current.product || {})) })),
+    el('div', { class: 'photo', style: `--hue:${current.product?.hue ?? 210}` }, photoOf(current.product) ? el('img', { src: photoOf(current.product), alt: '' }) : el('span', { text: initials(productName(current.product || {})) })),
     el('div', { class: 'order__text' }, [
       el('div', { class: 'order__name', text: productName(current.product || {}) }),
       el('div', { class: 'order__meta', text: productMeta(current.product || {}) }),
@@ -1042,6 +1077,33 @@ function renderOperator() {
   ]);
 }
 
+// Фото из карточки площадки (ТЗ 5.1). CSP страницы не пускает чужие картинки,
+// поэтому их скачивает хост (epwa.net.fetch) и страница показывает data:-адрес;
+// кеш — в хранилище места, чтобы фото было и без связи.
+const photos = new Map();
+function photoOf(p) {
+  if (!p?.photo || !epwa?.net) return null;
+  const hit = photos.get(p.photo);
+  if (hit !== undefined) return hit;
+  photos.set(p.photo, null);
+  (async () => {
+    const key = `photo-${p.barcode}`;
+    let data = await store.get(key);
+    if (!data) {
+      const r = await epwa.net.fetch(p.photo, { as: 'bytes', timeout: 15 });
+      if (r.status !== 200) return;
+      const bytes = r.body ?? r.data;
+      const type = r.headers?.['content-type'] || 'image/jpeg';
+      if (!/^image\/(jpeg|png|webp)/.test(type)) return;
+      data = `data:${type.split(';')[0]};base64,${toBase64(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))}`;
+      await store.put(key, data);
+    }
+    photos.set(p.photo, data);
+    scheduleRender();
+  })().catch(() => {});
+  return null;
+}
+
 const counter = (label, value) => el('div', { class: 'counter' }, [el('b', { text: new Intl.NumberFormat(t.lang === 'pseudo' ? 'en' : t.lang).format(value) }), el('span', { text: label })]);
 const productName = (p) => (t.lang === 'ru' ? p.name : p.nameEn || p.name) || p.barcode || '';
 const productColor = (p) => (t.lang === 'ru' ? p.color : p.colorEn || p.color);
@@ -1064,6 +1126,7 @@ function renderConsole() {
       can('pack') && el('button', { class: 'btn btn--primary', type: 'button', onclick: () => { view = 'operator'; render(); }, text: t('nav.pack') }),
       el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => logout('logout'), text: t('nav.logout') }),
     ]),
+    ['grace', 'expired', 'none', 'invalid', 'unchecked', 'seats'].includes(licenseNow().state) && roleRank[session.user.role] >= 3 && el('button', { class: 'alert', type: 'button', onclick: () => { consoleTab = 'settings'; render(); } }, [icon('lock', 18), el('span', { text: t(`license.banner.${licenseNow().state}`, { date: licenseNow().graceUntil ? fmtDateTime(licenseNow().graceUntil) : '' }) })]),
     (gs.state === 'expiring' || gs.state === 'expired') && roleRank[session.user.role] >= 2 && el('button', { class: 'alert', type: 'button', onclick: () => { consoleTab = 'signature'; render(); } }, [icon('kiz', 18), el('span', { text: t(`signature.toast.${gs.state}`) })]),
     el('div', { class: 'console__body' }, [
       el('nav', { class: 'tabs', 'aria-label': t('nav.console') }, tabs.map((tab) => el('button', { class: `tab${tab === consoleTab ? ' is-on' : ''}`, type: 'button', onclick: () => { consoleTab = tab; ui.supplyScan = null; render(); }, text: t(`tab.${tab}`) }))),
@@ -1591,6 +1654,25 @@ function renderSettings() {
       field(t('settings.scanWindow'), el('input', { type: 'number', min: 50, max: 2000, step: 50, value: org.settings.scanWindowMs, onchange: async (e) => { org.settings.scanWindowMs = Number(e.target.value) || 300; await saveConfig(); } })),
       el('p', { class: 'muted', text: t('settings.orgId', { id: org.id }) }),
     ]),
+    el('section', { class: 'box' }, (() => {
+      const lic = licenseNow();
+      return [
+        el('h3', { text: t('license.title') }),
+        el('p', {}, [el('span', { class: `status status--${lic.state === 'valid' ? 'completed' : lic.state === 'grace' ? 'leased' : 'wrong'}`, text: t(`license.state.${lic.state}`) })]),
+        lic.validUntil && el('p', { class: 'muted', text: t('license.details', { seats: lic.seats, until: fmtDateTime(lic.validUntil), grace: fmtDateTime(lic.graceUntil) }) }),
+        el('p', { class: 'hint', text: t('license.how') }),
+        !cfg.demo && !isRemote() && el('div', { class: 'hstack' }, [
+          el('label', { class: 'btn' }, [t('license.upload'), el('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async (e) => {
+            const text = await e.target.files[0]?.text();
+            const parsed = text ? JSON.parse(text) : null;
+            const ok = parsed && (await verifyLicense(parsed));
+            if (!ok) { toast(t('license.bad')); return; }
+            if (ok.orgId !== cfg.org.id) { toast(t('license.otherOrg', { id: ok.orgId })); return; }
+            cfg.license = parsed; cfg.licenseCheck = Date.now(); await saveConfig(); await loadLicense(); toast(t('license.installed')); render();
+          } })]),
+        ]),
+      ];
+    })()),
     isRemote() && el('section', { class: 'box' }, [
       el('h3', { text: t('settings.workstations') }),
       ui.regCode && el('div', { class: 'regcode' }, [

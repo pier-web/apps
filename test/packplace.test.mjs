@@ -719,3 +719,28 @@ test('«from the task» mode: the station chooses the order and says what to bri
   await rig.scan(rig.stickerOf(rig.ctx.orderId));
   assert.equal(rig.engine.instance.status, 'done');
 });
+
+// ---------- Лицензия ----------
+
+test('licence: signed by the publisher; expiry, grace, offline check, other org', async () => {
+  const { signLicense, verifyLicense, licenseState, canOpenShift } = await import('../src/packplace/license.js');
+  const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  const pub = Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('base64');
+  const now = Date.parse('2026-12-03T10:00:00Z');
+  const lic = { orgId: 'ACME01', seats: 2, validUntil: now + 86400000, graceDays: 7, offlineDays: 14, issuedAt: now, checkUrl: 'https://x/lic.json' };
+  const file = await signLicense(lic, pair.privateKey);
+  assert.deepEqual(await verifyLicense(file, pub), lic);
+  assert.equal(await verifyLicense({ ...file, license: { ...lic, seats: 99 } }, pub), null, 'edited licence is rejected');
+  assert.equal(await verifyLicense(file), null, 'not signed by the real publisher key');
+  const st = (o) => licenseState(lic, { orgId: 'ACME01', now, lastCheck: now, ...o }).state;
+  assert.equal(st({}), 'valid');
+  assert.equal(st({ now: now + 3 * 86400000, lastCheck: now }), 'grace');
+  assert.equal(st({ now: now + 9 * 86400000, lastCheck: now + 8 * 86400000 }), 'expired');
+  assert.equal(st({ now: now + 20 * 86400000, lastCheck: now }), 'unchecked');
+  assert.equal(st({ activeSeats: 3 }), 'seats');
+  assert.equal(licenseState(lic, { orgId: 'OTHER', now }).state, 'invalid');
+  assert.equal(canOpenShift({ state: 'grace' }), true);
+  assert.equal(canOpenShift({ state: 'expired' }), false);
+  assert.equal(licenseState(null, { orgId: 'ACME01', now, createdAt: now - 86400000 }).state, 'trial');
+  assert.equal(licenseState(null, { orgId: 'ACME01', now, createdAt: now - 40 * 86400000 }).state, 'none');
+});
