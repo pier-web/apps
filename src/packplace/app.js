@@ -2541,7 +2541,10 @@ function renderEmulator() {
     const p = unit && DEMO_PRODUCTS.find((x) => x.barcode === unit.barcode);
     title = p ? t('emu.now.kiz', { name: productLabel(p) }) : t('emu.now.kizAny');
     if (p) {
-      now = freeKiz(p).slice(0, 3).map((k, i) => btn(t('emu.kizN', { n: i + 1 }), k.code, 'chip--go'));
+      // Одна кнопка: у упаковщика в руках один экземпляр и на нём один код.
+      // Ошибочные коды (чужой товар, повторный, выбывший) — в «Ошибиться нарочно».
+      const next = freeKiz(p)[0];
+      now = next ? [btn(t('emu.kizOnItem'), next.code, 'chip--go')] : [];
       const other = DEMO_PRODUCTS.find((x) => x.marked && x.gtin !== p.gtin);
       if (other && freeKiz(other)[0]) wrong.push(btn(t('emu.wrong.otherGtin', { name: productLabel(other) }), freeKiz(other)[0].code, 'chip--bad'));
       const used = kiz.find((k) => k.product === p.barcode && usedCis.has(cisOf(k.code)));
@@ -2576,7 +2579,10 @@ function renderEmulator() {
     const shipped = s.orders[ret.orderId].units.filter((u) => u.kizId && u.barcode === item?.barcode).map((u) => s.marking[u.kizId]?.cis);
     const codes = kiz.filter((k) => shipped.includes(cisOf(k.code)));
     title = t('emu.now.retKiz');
-    now = codes.map((k, i) => btn(t('emu.kizN', { n: i + 1 }), k.code, 'chip--go'));
+    // Тоже одна кнопка: код на том экземпляре, что вернулся (ещё не отсканированный).
+    const taken = new Set(ret.items.map((it) => it.cis).filter(Boolean));
+    const back = codes.find((k) => !taken.has(cisOf(k.code)));
+    now = back ? [btn(t('emu.kizOnItem'), back.code, 'chip--go')] : [];
     const p = DEMO_PRODUCTS.find((x) => x.barcode === item?.barcode);
     const other = p && freeKiz(p)[0];
     if (other) wrong.push(btn(t('emu.wrong.swapped'), other.code, 'chip--bad'));
