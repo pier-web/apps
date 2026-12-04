@@ -27,6 +27,8 @@
   --pass: #138A4B;       /* только вердикт «прошло» */
   --reject: #D1263B;
   --signal: #F2C200;     /* только «нужен старший» и предупреждения */
+  /* Шеврон селектов цвета --ink-2 (в data-URI переменную не подставить — цвет вписан). */
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%2356606B' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --r-s: 6px;
   --r-m: 12px;
 }
@@ -34,6 +36,7 @@
   :root {
     --floor: #15181B; --paper: #1F2428; --ink: #ECEFF2; --on-ink: #15181B; --ink-2: #A9B2BB; --ink-3: #727C86; --rule: #333A41;
     --kraft: #D3A462; --kraft-ink: #F0CC94; --pass: #3DBA74; --reject: #FF5C6E;
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23A9B2BB' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }
 }
 
@@ -74,6 +77,19 @@ html.emu-open .app { padding-inline-end: 372px; }
   min-block-size: 38px; padding: 0 12px; border-radius: var(--r-s); border: 1px solid var(--rule); background: var(--paper); color: var(--ink);
 }
 .field input:focus, .field select:focus, .jsearch:focus { outline: 2px solid var(--kraft); outline-offset: 0; border-color: var(--kraft); }
+/* Селект — та же коробка, что у поля ввода: системный вид (на macOS — выпуклая
+   кнопка с градиентом) снят, стрелка своя, цвета из темы. */
+.field select, select.chip {
+  appearance: none; -webkit-appearance: none; cursor: pointer; font-size: inherit; line-height: 1.2;
+  padding-inline-end: 36px;
+  background-image: var(--chevron); background-size: 12px 12px; background-position: calc(100% - 13px) 50%; background-repeat: no-repeat;
+}
+.field select:hover, select.chip:hover { border-color: var(--ink-3); }
+.field select:disabled { opacity: 0.55; cursor: default; }
+select.chip { min-block-size: 32px; padding-inline-start: 10px; }
+/* Выбор из пары вариантов на всю ширину страницы читается как поле для текста. */
+.field:has(> select) { max-inline-size: 360px; }
+[dir="rtl"] .field select, [dir="rtl"] select.chip { background-position: 13px 50%; }
 .num { inline-size: 96px; min-block-size: 32px; }
 .check { display: flex; gap: 10px; align-items: flex-start; margin-block: 10px; cursor: pointer; }
 .check input { margin-block-start: 3px; accent-color: var(--ink); }
