@@ -147,7 +147,7 @@ export const productionPacking = {
     { id: 'product', title: 'stage.product', states: ['identify', 'load_spec'] },
     { id: 'weight', title: 'stage.weight', states: ['await_weight', 'out_of_range', 'rework', 'scrap'] },
     { id: 'mark', title: 'stage.mark', states: ['assign_code', 'no_codes', 'print_label', 'printer_error'] },
-    { id: 'verify', title: 'stage.verify', states: ['verify_mark', 'supervisor_needed', 'register'] },
+    { id: 'verify', title: 'stage.verify', states: ['verify_mark', 'mark_waiting', 'register'] },
   ],
   states: {
     identify: {
@@ -212,7 +212,8 @@ export const productionPacking = {
       },
     },
     verify_mark: {
-      prompt: 'prod.verify', icon: 'label', commands: ['REPRINT'], after: { 120000: 'supervisor_needed' },
+      // Через 2 минуты — напоминание самому упаковщику, а не блокировка до старшего.
+      prompt: 'prod.verify', icon: 'label', commands: ['REPRINT'], after: { 120000: 'mark_waiting' },
       on: {
         'barcode.scanned': [
           { guard: 'mark.matches', target: 'register' },
@@ -221,10 +222,13 @@ export const productionPacking = {
         'operator.command:REPRINT': { target: 'print_label', reattempt: true },
       },
     },
-    supervisor_needed: {
-      type: 'error', requires: 'supervisor', prompt: 'pack.supervisorNeeded', icon: 'supervisor', commands: ['RESOLVE', 'REPRINT', 'SCRAP'],
+    mark_waiting: {
+      type: 'error', prompt: 'prod.markWaiting', icon: 'label', commands: ['REPRINT', 'SCRAP'],
       on: {
-        'operator.command:RESOLVE': 'verify_mark',
+        'barcode.scanned': [
+          { guard: 'mark.matches', target: 'register' },
+          { target: 'mark_waiting', signal: 'wrong' },
+        ],
         'operator.command:REPRINT': { target: 'print_label', reattempt: true },
         'operator.command:SCRAP': 'scrap',
       },
@@ -250,7 +254,7 @@ export const productionPacking = {
       'prod.assigning': 'Assigning the code…', 'prod.noCodes': 'No marking codes left for this product. Call the supervisor',
       'prod.verify': 'Apply the label and scan the marking', 'prod.done': 'Product registered',
       'stage.product': 'Product', 'stage.weight': 'Weight', 'stage.mark': 'Marking', 'stage.verify': 'Mark check',
-      'pack.printing': 'Printing the label…', 'pack.supervisorNeeded': 'Call the shift supervisor', 'pack.printerError': 'Printer is not responding. Check it and scan REPRINT', 'pack.finishing': 'Finishing…',
+      'pack.printing': 'Printing the label…', 'prod.markWaiting': 'The applied mark is still not scanned. Scan it, or reprint it if it did not print', 'pack.printerError': 'Printer is not responding. Check it and scan REPRINT', 'pack.finishing': 'Finishing…',
     },
     ru: {
       'prod.scanProduct': 'Отсканируйте изделие', 'prod.checking': 'Проверяю…', 'prod.weigh': 'Положите изделие на весы',
@@ -258,7 +262,7 @@ export const productionPacking = {
       'prod.assigning': 'Назначаю код…', 'prod.noCodes': 'Коды маркировки для этого изделия закончились. Позовите старшего',
       'prod.verify': 'Нанесите этикетку и отсканируйте маркировку', 'prod.done': 'Изделие зарегистрировано',
       'stage.product': 'Изделие', 'stage.weight': 'Вес', 'stage.mark': 'Маркировка', 'stage.verify': 'Проверка маркировки',
-      'pack.printing': 'Печатаю этикетку…', 'pack.supervisorNeeded': 'Позовите старшего смены', 'pack.printerError': 'Принтер не отвечает. Проверьте его и отсканируйте «Повтор печати»', 'pack.finishing': 'Завершаю…',
+      'pack.printing': 'Печатаю этикетку…', 'prod.markWaiting': 'Нанесённая маркировка ещё не отсканирована. Отсканируйте её или повторите печать, если она не напечаталась', 'pack.printerError': 'Принтер не отвечает. Проверьте его и отсканируйте «Повтор печати»', 'pack.finishing': 'Завершаю…',
     },
   },
 };

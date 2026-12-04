@@ -1505,6 +1505,7 @@ function renderOperator() {
         el('span', { class: 'task__icon' }, icon(deviceProblem && type !== 'error' ? deviceProblem : ui.flash === 'done' ? 'done' : needsSupervisor ? 'supervisor' : state.icon || 'product', 56)),
         el('h1', { class: 'prompt', 'aria-live': 'assertive', text: ui.flash === 'done' ? tp(engine.definition.states[inst?.state]?.prompt || 'pack.done') : prompt }),
         ui.reason && ui.flash !== 'done' && el('p', { class: 'reason', text: reasonText(ui.reason, ui.reasonParams) }),
+        needsSupervisor && ui.flash !== 'done' && el('p', { class: 'hint', text: supervisor && supervisor.until > Date.now() ? t('supervisor.how.active') : t('supervisor.how') }),
       ]),
       (card || items || weighPanel) && el('aside', { class: 'work' }, [card, items, weighPanel, paper || (weighPanel && emulatorPrinter() && ui.labels[0] && inst?.ctx?.code && ui.labels[0].code === inst.ctx.code ? el('figure', { class: 'out' }, [labelPaper(ui.labels[0]), el('figcaption', { text: t('emu.labelOut') })]) : null)]),
     ]),
@@ -2552,10 +2553,10 @@ function renderEmulator() {
       for (const k of kiz.filter((x) => x.product === p.barcode && x.status !== 'ok')) wrong.push(btn(t(`emu.wrong.${k.status}`), k.code, 'chip--bad'));
       wrong.push(btn(t('emu.wrong.productInstead'), p.barcode, 'chip--bad'));
     }
-  } else if (['verify_label', 'supervisor_needed', 'cancelled_after_print'].includes(stateName) && order?.stickerCode) {
+  } else if (['verify_label', 'label_waiting', 'cancelled_after_print'].includes(stateName) && order?.stickerCode) {
     title = t('emu.now.label');
     now = [btn(t('emu.thisLabel', { id: order.externalId }), order.stickerCode, 'chip--go')];
-    if (stateName === 'verify_label') now.push(cmd('REPRINT'));
+    if (stateName === 'verify_label' || stateName === 'label_waiting') now.push(cmd('REPRINT'));
     const other = Object.values(s.orders).find((o) => o.id !== order.id && o.sticker);
     if (other) wrong.push(btn(t('emu.wrong.otherLabel', { id: other.externalId }), other.sticker.code, 'chip--bad'));
     wrong.push(tokenChip(t('emu.wrong.plainReprint'), async () => 'REPRINT', 'chip--bad'));

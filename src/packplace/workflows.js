@@ -32,7 +32,7 @@ export const fbsPacking = {
     { id: 'item', title: 'stage.item', states: ['await_product', 'match_order', 'await_item', 'add_item', 'no_order', 'next_task', 'no_task'] },
     { id: 'kiz', title: 'stage.kiz', states: ['await_kiz', 'check_kiz', 'kiz_quarantine', 'kiz_unavailable'], optional: 'marked' },
     { id: 'label', title: 'stage.label', states: ['print_label', 'printer_error'] },
-    { id: 'verify', title: 'stage.verify', states: ['verify_label', 'supervisor_needed', 'finish_order', 'lease_lost'] },
+    { id: 'verify', title: 'stage.verify', states: ['verify_label', 'label_waiting', 'finish_order', 'lease_lost'] },
   ],
   // Отмена заказа приходит в любой момент сборки (ТЗ 6.1).
   on: {
@@ -178,7 +178,10 @@ export const fbsPacking = {
       prompt: 'pack.stickAndScanLabel',
       icon: 'label',
       commands: ['REPRINT', 'SUSPEND'],
-      after: { 120000: 'supervisor_needed' },
+      // Через 2 минуты без скана — напоминание самому упаковщику, а не блокировка:
+      // заказ и так не закроется без скана своего стикера, а старшего незачем
+      // дёргать из-за большой коробки или отошедшего человека.
+      after: { 120000: 'label_waiting' },
       on: {
         'barcode.scanned': [
           { guard: 'label.matches', args: { code: 'ctx.stickerCode' }, target: 'finish_order' },
@@ -228,18 +231,16 @@ export const fbsPacking = {
         'operator.command:ABORT': 'abort_order',
       },
     },
-    supervisor_needed: {
+    label_waiting: {
       type: 'error',
-      requires: 'supervisor',
-      prompt: 'pack.supervisorNeeded',
-      icon: 'supervisor',
-      commands: ['RESOLVE', 'REPRINT', 'ABORT'],
+      prompt: 'pack.labelWaiting',
+      icon: 'label',
+      commands: ['REPRINT', 'SUSPEND', 'ABORT'],
       on: {
         'barcode.scanned': [
           { guard: 'label.matches', args: { code: 'ctx.stickerCode' }, target: 'finish_order' },
-          { target: 'supervisor_needed', signal: 'wrong' },
+          { target: 'label_waiting', signal: 'wrong' },
         ],
-        'operator.command:RESOLVE': 'verify_label',
         'operator.command:REPRINT': { target: 'print_label', reattempt: true },
         'operator.command:ABORT': 'abort_order',
       },
@@ -309,7 +310,7 @@ export const fbsPacking = {
       'pack.done': 'Order packed',
       'pack.noOrder': 'No order for this item. Scan another item',
       'pack.printerError': 'Printer is not responding. Check it and scan REPRINT',
-      'pack.supervisorNeeded': 'Call the shift supervisor',
+      'pack.labelWaiting': 'The sticker is still not scanned. Scan it, or reprint it if it did not print',
       'pack.leaseLost': 'The order was released. Call the shift supervisor',
       'pack.aborting': 'Cancelling the packing…',
       'pack.aborted': 'Packing cancelled. Return the items to the shelf',
@@ -333,7 +334,7 @@ export const fbsPacking = {
       'pack.done': 'Заказ собран',
       'pack.noOrder': 'Для этого товара нет заказа. Отсканируйте другой товар',
       'pack.printerError': 'Принтер не отвечает. Проверьте его и отсканируйте «Повтор печати»',
-      'pack.supervisorNeeded': 'Позовите старшего смены',
+      'pack.labelWaiting': 'Стикер ещё не отсканирован. Отсканируйте его или повторите печать, если он не напечатался',
       'pack.leaseLost': 'Заказ снят с этого места. Позовите старшего смены',
       'pack.aborting': 'Отменяю сборку…',
       'pack.aborted': 'Сборка отменена. Верните товар на полку',

@@ -252,18 +252,16 @@ test('plain-text REPRINT and another organisation sheet are refused; supervisor-
   assert.deepEqual(await readServiceCode(card, ORG, key), { kind: 'card', userId: 'U7', version: 2 });
 });
 
-test('label not scanned for 2 minutes calls the supervisor; only a supervisor resolves it', async () => {
+test('label not scanned for 2 minutes reminds the packer, without the supervisor; scanning it finishes the order', async () => {
   const rig = await makeRig();
   await rig.start();
   await rig.scan(P(4).barcode);
   rig.clock.advance(120000);
   await rig.engine.settled();
-  assert.equal(rig.state, 'supervisor_needed');
-  await rig.engine.dispatch((await import('../src/packplace/events.js')).makeEvent('operator.command', { source: 'scanner', payload: { command: 'RESOLVE', role: 'operator' } }));
-  await rig.engine.settled();
-  assert.equal(rig.lastSignal().reason, 'command.needsSupervisor');
-  await rig.supervisorCommand('RESOLVE');
-  assert.equal(rig.state, 'verify_label');
+  assert.equal(rig.state, 'label_waiting');
+  assert.ok(!rig.engine.state.requires, 'старший не нужен');
+  await rig.scan(rig.stickerOf(rig.ctx.orderId));
+  assert.equal(rig.engine.instance.status, 'done');
 });
 
 test('printer unplugged: process waits in printer_error and continues on reconnect', async () => {

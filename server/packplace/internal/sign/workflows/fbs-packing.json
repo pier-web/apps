@@ -48,7 +48,7 @@
       "title": "stage.verify",
       "states": [
         "verify_label",
-        "supervisor_needed",
+        "label_waiting",
         "finish_order",
         "lease_lost"
       ]
@@ -341,7 +341,7 @@
         "SUSPEND"
       ],
       "after": {
-        "120000": "supervisor_needed"
+        "120000": "label_waiting"
       },
       "on": {
         "barcode.scanned": [
@@ -430,14 +430,13 @@
         "operator.command:ABORT": "abort_order"
       }
     },
-    "supervisor_needed": {
+    "label_waiting": {
       "type": "error",
-      "requires": "supervisor",
-      "prompt": "pack.supervisorNeeded",
-      "icon": "supervisor",
+      "prompt": "pack.labelWaiting",
+      "icon": "label",
       "commands": [
-        "RESOLVE",
         "REPRINT",
+        "SUSPEND",
         "ABORT"
       ],
       "on": {
@@ -450,11 +449,10 @@
             "target": "finish_order"
           },
           {
-            "target": "supervisor_needed",
+            "target": "label_waiting",
             "signal": "wrong"
           }
         ],
-        "operator.command:RESOLVE": "verify_label",
         "operator.command:REPRINT": {
           "target": "print_label",
           "reattempt": true
@@ -562,7 +560,7 @@
       "pack.done": "Order packed",
       "pack.noOrder": "No order for this item. Scan another item",
       "pack.printerError": "Printer is not responding. Check it and scan REPRINT",
-      "pack.supervisorNeeded": "Call the shift supervisor",
+      "pack.labelWaiting": "The sticker is still not scanned. Scan it, or reprint it if it did not print",
       "pack.leaseLost": "The order was released. Call the shift supervisor",
       "pack.aborting": "Cancelling the packing…",
       "pack.aborted": "Packing cancelled. Return the items to the shelf",
@@ -589,7 +587,7 @@
       "pack.done": "Заказ собран",
       "pack.noOrder": "Для этого товара нет заказа. Отсканируйте другой товар",
       "pack.printerError": "Принтер не отвечает. Проверьте его и отсканируйте «Повтор печати»",
-      "pack.supervisorNeeded": "Позовите старшего смены",
+      "pack.labelWaiting": "Стикер ещё не отсканирован. Отсканируйте его или повторите печать, если он не напечатался",
       "pack.leaseLost": "Заказ снят с этого места. Позовите старшего смены",
       "pack.aborting": "Отменяю сборку…",
       "pack.aborted": "Сборка отменена. Верните товар на полку",
