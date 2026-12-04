@@ -302,3 +302,14 @@ html.in-pier[data-os="mac"] .bar { padding-inline-start: 84px; }
 .gis__head .dev { inline-size: 44px; block-size: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--fill); }
 .bar__extra { margin-inline-start: 8px; }
 @media (max-width: 1200px) { .op__order { flex-direction: column; } .out { inline-size: 260px; } }
+
+.dev--expiring { color: var(--warn); font-weight: 600; }
+.alert { display: flex; align-items: center; gap: 10px; inline-size: 100%; padding: 10px 18px; border: 0; background: var(--warn-bg); color: #3a2a00; font-weight: 650; cursor: pointer; text-align: start; }
+.certs { display: flex; flex-direction: column; gap: 8px; max-inline-size: 820px; }
+.cert { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--edge); background: var(--panel); cursor: pointer; }
+.cert.is-on { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
+.cert.is-invalid { opacity: 0.6; cursor: default; }
+.cert input { margin-block-start: 4px; }
+.cert__body { display: flex; flex-direction: column; gap: 3px; }
+.cert__meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-block-start: 4px; font-size: 13px; }
+.tag--muted { background: var(--fill); color: var(--fg-2); }

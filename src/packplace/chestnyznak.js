@@ -19,20 +19,29 @@ export const GISMT = {
   sandbox: 'https://markirovka.sandbox.crptech.ru',
 };
 
-/** Получить токен: { token, expiresAt }. sign(data) → подпись base64. */
-export async function signIn({ http, base = GISMT.production, sign }) {
-  const { uuid, data } = await http(`${base}/api/v3/true-api/auth/key`);
-  const signature = await sign(data);
-  const r = await http(`${base}/api/v3/true-api/auth/simpleSignIn`, { method: 'POST', body: { uuid, data: signature } });
-  // Токен живёт 10 часов; продлевать заранее — до конца смены.
-  return { token: r.token, expiresAt: Date.now() + 10 * 3600 * 1000 };
+/**
+ * Шаги входа True API для gismtSession (signer.js): authKey() → { uuid, data } —
+ * случайные данные для подписи; exchange(uuid, signature) → { token, expiresAt }.
+ */
+export function gismtAuth({ http, base = GISMT.production }) {
+  return {
+    authKey: () => http(`${base}/api/v3/true-api/auth/key`),
+    async exchange(uuid, signature) {
+      const r = await http(`${base}/api/v3/true-api/auth/simpleSignIn`, { method: 'POST', body: { uuid, data: signature } });
+      // Токен живёт 10 часов; продлевать заранее — до конца смены.
+      return { token: r.token, expiresAt: Date.now() + 10 * 3600 * 1000 };
+    },
+  };
 }
 
 /** Проверяльщик КИЗ для координатора: check(cis) → { status }. */
 export function kizChecker({ http, base = GISMT.production, token, inn }) {
   return {
     async check(cis) {
-      const list = await http(`${base}/api/v4/true-api/cises/info`, { method: 'POST', body: [cis], headers: { Authorization: `Bearer ${token()}` } });
+      // Нет действующего токена — проверка недоступна (Degraded), а не «код плохой».
+      const bearer = token();
+      if (!bearer) throw Object.assign(new Error('gismt.noToken'), { code: 'gismt.noToken' });
+      const list = await http(`${base}/api/v4/true-api/cises/info`, { method: 'POST', body: [cis], headers: { Authorization: `Bearer ${bearer}` } });
       const info = (Array.isArray(list) ? list[0] : list)?.cisInfo || {};
       if (!info.status) return { status: 'notInCirculation' };
       if (info.status !== 'INTRODUCED') return { status: 'notInCirculation', gisStatus: info.status };

@@ -28,7 +28,8 @@ import { demoMarketplace, demoKizChecker, demoKiz, DEMO_PRODUCTS } from './demo.
 import { pierHttp } from './http.js';
 import { wildberries } from './wildberries.js';
 import { ozon } from './ozon.js';
-import { signIn, kizChecker, GISMT } from './chestnyznak.js';
+import { gismtAuth, kizChecker, GISMT } from './chestnyznak.js';
+import { gismtSession, pierSigner, demoSigner, demoGismtAuth, rankCertificates, describeCertificate } from './signer.js';
 import { launchApp, canInstallApp, PIER_DOWNLOAD_URL } from '../pier-launch.js';
 
 const epwa = window.epwa;
@@ -197,6 +198,13 @@ async function boot() {
   if (!orgKey) { orgKey = newOrgKey(); await secrets.set('org-key', orgKey); }
   setLanguage(deviceLang);
 
+  gismt = gismtSession({ secrets, onChange: onGismtChange });
+  await gismt.load();
+  // Демо начинается с действующего сеанса подписанта: проверка кодов работает
+  // сразу, а истечение и повторный вход показывает эмулятор.
+  if (cfg.demo && gismt.status().state === 'none') {
+    await gismt.signIn({ signer: signer(), certId: 'demo-cpro', ...demoGismtAuth(), user: 'U5' });
+  }
   coordinator = await openCoordinator({ store, integrations: buildIntegrations(), kizChecker: await buildKizChecker() });
   await coordinator.update((s) => {
     s.org = { ...s.org, id: cfg.org.id, name: cfg.org.name, inn: cfg.org.inn, settings: { ...s.org.settings, ...cfg.org.settings } };
@@ -257,13 +265,33 @@ function lazyAdapter(make) {
 }
 
 async function buildKizChecker() {
-  if (cfg.demo) return demoChecker;
+  if (cfg.demo) {
+    // Демо-проверка тоже требует действующего токена: без него — Degraded, как в жизни.
+    return { check: (cis, raw) => { if (!gismt.token()) throw Object.assign(new Error('gismt.noToken'), { code: 'gismt.noToken' }); return demoChecker.check(cis, raw); } };
+  }
   if (!epwa || !cfg.integrations.gismt.enabled) return null;
   const base = GISMT[cfg.integrations.gismt.env] || GISMT.production;
-  let token = await secrets.get('gismt-token');
-  return kizChecker({ http: pierHttp(epwa), base, inn: cfg.org.inn, token: () => { if (!token) throw new Error('gismt.noToken'); return token; } });
+  return kizChecker({ http: pierHttp(epwa), base, inn: cfg.org.inn, token: () => gismt.token() });
 }
 const demoChecker = demoKizChecker();
+let gismt = null;
+let signerImpl = null;
+/** Подпись: в демо — эмулятор сертификата, в Pier — epwa.sign (КриптоПро CSP, jex, система). */
+function signer() { return (signerImpl ??= cfg.demo || !epwa?.sign ? demoSigner() : pierSigner(epwa)); }
+function gismtSteps() {
+  if (cfg.demo) return demoGismtAuth();
+  return gismtAuth({ http: pierHttp(epwa), base: GISMT[cfg.integrations.gismt.env] || GISMT.production });
+}
+
+/** Сеанс ГИС МТ сменил состояние: предупредить старшего заранее (ТЗ 6.5), обновить индикатор. */
+function onGismtChange(st) {
+  if (st.state === 'expiring' || st.state === 'expired') {
+    if (session && roleRank[session.user.role] >= 2) toast(t(`signature.toast.${st.state}`));
+    if (st.state === 'expired') sound.play('error');
+  }
+  if (coordinator) coordinator.status.kiz = st.state === 'expired' || st.state === 'none' ? 'degraded' : coordinator.status.kiz;
+  scheduleRender();
+}
 
 // ---------- Смена и движок ----------
 async function openShift() {
@@ -333,6 +361,8 @@ function onCommit(record, instance) {
 function onSignal({ signal, reason, params: p }) {
   if (signal === 'accepted') { sound.play('accepted'); ui.flash = null; ui.reason = null; }
   if (signal === 'done') { sound.play('done'); ui.flash = 'done'; ui.reason = null; setTimeout(() => { if (ui.flash === 'done') { ui.flash = null; render(); } }, 900); }
+  // Проверка КИЗ недоступна из-за истёкшего входа подписанта — сказать именно это.
+  if (reason === 'kiz.checkUnavailable' && p?.cause === 'gismt.noToken') reason = 'kiz.noToken';
   if (signal === 'wrong') { sound.play('wrong'); ui.flash = 'wrong'; ui.reason = reason; ui.reasonParams = p; }
   if (signal === 'error') { sound.play('error'); ui.reason = reason; ui.reasonParams = p; }
   if (signal === 'supervisor') { sound.repeat('supervisor'); ui.reason = reason; ui.reasonParams = p; }
@@ -431,11 +461,12 @@ const can = (perm) => {
   const table = {
     console: ['supervisor', 'admin', 'owner', 'auditor', 'signer'],
     orders: ['supervisor', 'admin', 'owner'],
-    journal: ['supervisor', 'admin', 'owner', 'auditor'],
+    journal: ['supervisor', 'admin', 'owner', 'auditor', 'signer'],
     devices: ['admin', 'owner'],
     sheet: ['admin', 'owner'],
     users: ['admin', 'owner'],
-    integrations: ['owner', 'admin', 'signer'],
+    integrations: ['owner', 'admin'],
+    signature: ['owner', 'admin', 'signer', 'supervisor'],
     settings: ['admin', 'owner'],
     pack: ['operator', 'supervisor', 'admin', 'owner'],
   };
@@ -739,6 +770,10 @@ function render() {
 /** Честный знак: none — проверка не настроена; unknown — ещё не спрашивали; ready/degraded. */
 function kizState() {
   if (!cfg.demo && !cfg.integrations.gismt.enabled) return 'none';
+  // Сначала — сеанс подписанта: без токена проверять нечем, сколько бы сеть ни работала.
+  const g = gismt?.status().state;
+  if (g === 'none' || g === 'expired') return 'degraded';
+  if (g === 'expiring') return 'expiring';
   const st = coordinator?.status.kiz;
   return st === 'online' ? 'ready' : st === 'degraded' ? 'degraded' : 'idle';
 }
@@ -934,12 +969,13 @@ const productColor = (p) => (t.lang === 'ru' ? p.color : p.colorEn || p.color);
 const productMeta = (p) => [productColor(p), p.size].filter((x) => x && x !== '—').join(' · ');
 
 // ----- Консоль -----
-const TABS = ['orders', 'marking', 'supplies', 'journal', 'devices', 'sheet', 'users', 'integrations', 'settings'];
+const TABS = ['orders', 'marking', 'signature', 'supplies', 'journal', 'devices', 'sheet', 'users', 'integrations', 'settings'];
 function renderConsole() {
   const tabs = TABS.filter((tab) => can(tab === 'supplies' ? 'orders' : tab === 'marking' ? 'journal' : tab));
+  const gs = gismt.status();
   if (!tabs.includes(consoleTab)) consoleTab = tabs[0] || 'journal';
   const body = {
-    orders: renderOrders, marking: renderMarking, supplies: renderSupplies, journal: renderJournal, devices: renderDevices,
+    orders: renderOrders, marking: renderMarking, signature: renderSignature, supplies: renderSupplies, journal: renderJournal, devices: renderDevices,
     sheet: renderSheet, users: renderUsers, integrations: renderIntegrations, settings: renderSettings,
   }[consoleTab];
   return el('div', { class: 'console' }, [
@@ -948,6 +984,7 @@ function renderConsole() {
       can('pack') && el('button', { class: 'btn btn--primary', type: 'button', onclick: () => { view = 'operator'; render(); }, text: t('nav.pack') }),
       el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => logout('logout'), text: t('nav.logout') }),
     ]),
+    (gs.state === 'expiring' || gs.state === 'expired') && roleRank[session.user.role] >= 2 && el('button', { class: 'alert', type: 'button', onclick: () => { consoleTab = 'signature'; render(); } }, [icon('kiz', 18), el('span', { text: t(`signature.toast.${gs.state}`) })]),
     el('div', { class: 'console__body' }, [
       el('nav', { class: 'tabs', 'aria-label': t('nav.console') }, tabs.map((tab) => el('button', { class: `tab${tab === consoleTab ? ' is-on' : ''}`, type: 'button', onclick: () => { consoleTab = tab; ui.supplyScan = null; render(); }, text: t(`tab.${tab}`) }))),
       el('section', { class: 'panel' }, body()),
@@ -1344,8 +1381,7 @@ function renderIntegrations() {
       el('h3', { text: t('integrations.gismt') }), toggle({ obj: cfg.integrations.gismt, key: 'enabled' }, t('integrations.enabled')),
       field(t('integrations.env'), el('select', { onchange: async (e) => { cfg.integrations.gismt.env = e.target.value; await saveConfig(); } }, ['production', 'sandbox'].map((v) => el('option', { value: v, selected: cfg.integrations.gismt.env === v, text: t(`integrations.env.${v}`) })))),
       el('p', { class: 'muted', text: t(`integrations.kiz.${st.kiz}`) }),
-      el('button', { class: 'btn btn--primary', type: 'button', disabled: !(epwa?.sign && ['signer', 'owner'].includes(session.user.role)), onclick: gismtSignIn, text: t('integrations.signIn') }),
-      el('p', { class: 'hint', text: t('integrations.signNote') }),
+      el('p', { class: 'hint', text: t('integrations.signWhere') }),
     ]),
     el('label', { class: 'check' }, [el('input', { type: 'checkbox', checked: cfg.org.settings.deferKizCheck, onchange: async (e) => { cfg.org.settings.deferKizCheck = e.target.checked; await saveConfig(); await coordinator.update((s) => { s.org.settings.deferKizCheck = e.target.checked; }); } }), el('span', { text: t('integrations.defer') })]),
   ];
@@ -1358,21 +1394,84 @@ async function coordinatorReload() {
   render();
 }
 
-async function gismtSignIn() {
+// ----- Подпись (подписант, ТЗ 4.4, 6.5) -----
+function renderSignature() {
+  const st = gismt.status();
+  const canSign = ['signer', 'owner'].includes(session.user.role);
+  const certs = ui.certs;
+  if (!certs && !ui.certsLoading) loadCertificates();
+  const left = st.expiresAt ? st.expiresAt - Date.now() : 0;
+  const leftText = st.expiresAt ? t('signature.left', { h: Math.max(0, Math.floor(left / 3600000)), m: Math.max(0, Math.floor((left % 3600000) / 60000)) }) : '';
+  const chosen = certs?.find((c) => c.id === ui.certId) || certs?.find((c) => c.valid);
+  return [
+    el('div', { class: 'panel__head' }, [el('h2', { text: t('tab.signature') })]),
+    el('section', { class: `box box--wide gis gis--${st.state}` }, [
+      el('div', { class: 'gis__head' }, [
+        el('span', { class: `dev dev--${st.state === 'online' ? 'ready' : st.state === 'none' ? 'idle' : 'degraded'}` }, [icon('kiz', 22)]),
+        el('div', {}, [
+          el('b', { text: t(`signature.state.${st.state}`) }),
+          el('div', { class: 'muted', text: st.expiresAt ? `${t('signature.until', { time: fmtDateTime(st.expiresAt) })} · ${leftText}` : t('signature.noSession') }),
+          st.by && el('div', { class: 'muted', text: t('signature.by', { name: userName(st.by) }) }),
+        ]),
+      ]),
+      st.state === 'expiring' && el('p', { class: 'banner banner--bad', text: t('signature.expiringNote') }),
+      st.state === 'expired' && el('p', { class: 'banner banner--bad', text: t('signature.expiredNote') }),
+      el('p', { class: 'hint', text: t('signature.how') }),
+    ]),
+    el('h3', { text: t('signature.certs') }),
+    !certs ? el('p', { class: 'empty-state', text: t('signature.loading') })
+      : !certs.length ? el('p', { class: 'empty-state', text: t('signature.noCerts') })
+        : el('div', { class: 'certs', role: 'radiogroup' }, certs.map((c) => el('label', { class: `cert${c.valid ? '' : ' is-invalid'}${chosen?.id === c.id ? ' is-on' : ''}` }, [
+          el('input', { type: 'radio', name: 'cert', value: c.id, checked: chosen?.id === c.id, disabled: !c.valid, onchange: () => { ui.certId = c.id; render(); } }),
+          el('span', { class: 'cert__body' }, [
+            el('b', { text: c.owner }),
+            el('span', { class: 'muted', text: [c.org, c.inn && `${t('setup.inn')} ${c.inn}`].filter(Boolean).join(' · ') }),
+            el('span', { class: 'cert__meta' }, [
+              el('span', { class: `status status--${c.valid ? 'completed' : 'wrong'}`, text: c.valid ? t('signature.validUntil', { date: fmtDateTime(c.notAfter) }) : t('signature.expired') }),
+              el('span', { class: `tag${c.provider === 'cryptopro' ? '' : ' tag--muted'}`, text: t(`signature.provider.${c.provider}`) }),
+              c.issuer && el('span', { class: 'muted', text: c.issuer }),
+            ]),
+          ]),
+        ]))),
+    el('div', { class: 'hstack' }, [
+      el('button', { class: 'btn btn--primary', type: 'button', disabled: !(canSign && chosen?.valid) || ui.signing, onclick: () => gismtSignIn(chosen.id), text: ui.signing ? t('signature.signing') : st.state === 'none' ? t('signature.signIn') : t('signature.renew') }),
+      el('button', { class: 'btn', type: 'button', onclick: () => { ui.certs = null; render(); }, text: t('signature.refresh') }),
+      st.state !== 'none' && canSign && el('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => { await gismt.signOut(); render(); }, text: t('signature.signOut') }),
+    ]),
+    !canSign && el('p', { class: 'hint', text: t('signature.onlySigner') }),
+    chosen && chosen.provider !== 'cryptopro' && el('p', { class: 'hint', text: t('signature.jexNote') }),
+  ];
+}
+
+async function loadCertificates() {
+  ui.certsLoading = true;
   try {
-    let { certificates, needsPin } = await epwa.sign.certificates();
-    if (needsPin && !certificates.length) ({ certificates } = await epwa.sign.certificates({ unlock: true }));
-    const usable = certificates.filter((c) => c.valid && c.kind === 'gost');
-    if (!usable.length) { toast(t('integrations.noCert')); return; }
-    const cert = usable[0];
-    const base = GISMT[cfg.integrations.gismt.env] || GISMT.production;
-    const { token } = await signIn({ http: pierHttp(epwa), base, sign: async (data) => (await epwa.sign.sign(cert, data, { detached: false, name: 'ГИС МТ' })).signature });
-    await secrets.set('gismt-token', token);
-    await journal.append({ kind: 'session', action: 'gismtSignIn', user: session.user.id, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
-    await coordinatorReload();
+    let { certificates, needsPin } = await signer().certificates();
+    // Токен прячет сертификаты за PIN: хост сам спросит его, страница PIN не видит.
+    if (needsPin && !certificates.length) ({ certificates } = await signer().certificates({ unlock: true }));
+    ui.certs = rankCertificates(certificates);
+  } catch (e) {
+    ui.certs = [];
+    if (e?.code !== 'E_CANCELLED') toast(reasonText(e?.code || 'sign.error'));
+  } finally {
+    ui.certsLoading = false;
+    render();
+  }
+}
+
+async function gismtSignIn(certId) {
+  ui.signing = true;
+  render();
+  try {
+    await gismt.signIn({ signer: signer(), certId, ...gismtSteps(), user: session.user.id });
+    await journal.append({ kind: 'session', action: 'gismtSignIn', user: session.user.id, cert: certId, workstation: cfg.workstation.id, shift: shift.id, at: new Date().toISOString() });
+    coordinator.status.kiz = 'unknown';
     toast(t('integrations.signedIn'));
   } catch (e) {
     if (e?.code !== 'E_CANCELLED') toast(reasonText(e?.code || 'gismt.error'));
+  } finally {
+    ui.signing = false;
+    render();
   }
 }
 
@@ -1518,6 +1617,8 @@ function renderEmulator() {
         pr && el('button', { class: 'chip', type: 'button', onclick: () => { pr.plug(!pr.connected); }, text: pr.connected ? t('emu.unplugPrinter') : t('emu.plugPrinter') }),
         pr && el('select', { class: 'chip', 'aria-label': t('emu.printer'), onchange: (e) => { pr.setMode(e.target.value); updateDeviceState(); } }, ['ok', 'offline', 'hang', 'lost'].map((m) => el('option', { value: m, selected: pr.mode === m, text: t(`emu.printer.${m}`) }))),
         el('button', { class: `chip${demoCheckerOnline ? '' : ' chip--bad'}`, type: 'button', onclick: () => { demoCheckerOnline = !demoCheckerOnline; demoChecker.setOnline(demoCheckerOnline); render(); }, text: demoCheckerOnline ? t('emu.gismtOff') : t('emu.gismtOn') }),
+        gismt.status().state !== 'none' && el('button', { class: 'chip', type: 'button', onclick: () => gismt.setExpiry(Date.now() + 30 * 60 * 1000), text: t('emu.tokenExpiring') }),
+        gismt.status().state !== 'none' && el('button', { class: 'chip chip--bad', type: 'button', onclick: () => gismt.setExpiry(Date.now() - 1000), text: t('emu.tokenExpired') }),
         order && el('button', { class: 'chip chip--bad', type: 'button', onclick: async () => { await coordinator.cancelOrder(order.id); }, text: t('emu.cancelOrder') }),
       ]),
     ]),
@@ -1538,6 +1639,7 @@ async function demoConfig() {
     ['U2', 'John Smith', 'operator', 'en', '2222'],
     ['U3', 'Мария Иванова', 'supervisor', 'ru', '3333'],
     ['U4', 'Admin', 'owner', deviceLang === 'ru' ? 'ru' : 'en', '0000'],
+    ['U5', 'Ольга Сидорова', 'signer', 'ru', '5555'],
   ];
   for (const [id, name, role, lang, pin] of users) c.users.push({ id, name, role, lang, pin: await hashPin(pin), cardVersion: 1 });
   return c;

@@ -68,7 +68,7 @@ export function hidPosParser(layout = { lengthAt: 0, aimAt: 1, dataAt: 4, moreFl
  * Поток байтов CDC/COM → считывания. Конец считывания — суффикс (CR/LF по
  * умолчанию) или тишина idleMs. GS внутри кода сохраняется.
  */
-export function streamParser({ suffix = [0x0d, 0x0a], idleMs = 80, clock = { setTimeout, clearTimeout } } = {}, onCode) {
+export function streamParser({ suffix = [0x0d, 0x0a], idleMs = 80, clock = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) } } = {}, onCode) {
   let buffer = [];
   let timer = null;
   const flush = () => {

@@ -534,3 +534,55 @@ test('demo KIZ checker and marketplace basics', async () => {
   const wb = demoMarketplace('wb');
   assert.ok((await wb.fetchNewOrders()).length > 3);
 });
+
+// ---------- Подписант и сеанс ГИС МТ ----------
+
+test('certificates: valid CryptoPro GOST first, expired ones last', async () => {
+  const { rankCertificates, demoSigner } = await import('../src/packplace/signer.js');
+  const now = Date.now();
+  const list = [
+    { id: 'x509', kind: 'x509', algorithm: 'rsa', valid: true, notAfter: now + 1e9, subject: { commonName: 'A' } },
+    { id: 'old', kind: 'gost', provider: 'cryptopro', valid: false, notAfter: now - 1e9, subject: { commonName: 'B' } },
+    { id: 'jex', kind: 'gost', provider: 'jex', valid: true, notAfter: now + 2e9, subject: { commonName: 'C' } },
+    { id: 'cp', kind: 'gost', provider: 'cryptopro', valid: true, notAfter: now + 1e9, subject: { commonName: 'D', organization: 'ООО', inn: '7700000000' } },
+  ];
+  assert.deepEqual(rankCertificates(list, now).map((c) => c.id), ['cp', 'jex', 'x509', 'old']);
+  const demo = demoSigner();
+  await assert.rejects(() => demo.sign('demo-old', 'x'), { code: 'sign.certExpired' });
+  assert.ok(await demo.sign('demo-cpro', 'x'));
+});
+
+test('ГИС МТ session: online → expiring (supervisor warned in advance) → expired', async () => {
+  const { gismtSession, demoSigner, demoGismtAuth } = await import('../src/packplace/signer.js');
+  const clock = fakeClock();
+  const bag = new Map();
+  const secrets = { get: async (k) => bag.get(k) ?? null, set: async (k, v) => bag.set(k, v), delete: async (k) => bag.delete(k) };
+  const changes = [];
+  const s = gismtSession({ secrets, clock, onChange: (st) => changes.push(st.state) });
+  assert.equal((await s.load()).state, 'none');
+  assert.equal(s.token(), null);
+  const auth = demoGismtAuth({ now: clock.now });
+  await s.signIn({ signer: demoSigner({ now: clock.now }), certId: 'demo-cpro', ...auth, user: 'U3' });
+  assert.equal(s.status().state, 'online');
+  assert.ok(s.token());
+  clock.advance(9 * 3600 * 1000 + 60 * 1000);
+  assert.equal(s.status().state, 'expiring');
+  assert.ok(changes.includes('expiring'), 'warning fires before expiry');
+  assert.ok(s.token(), 'still usable while expiring');
+  clock.advance(3600 * 1000);
+  assert.equal(s.status().state, 'expired');
+  assert.equal(s.token(), null);
+  // Сеанс переживает перезапуск: лежит в хранилище ключей.
+  const again = gismtSession({ secrets, clock });
+  assert.equal((await again.load()).state, 'expired');
+});
+
+test('no Chestny ZNAK token: KIZ check goes Degraded, not «bad code»', async () => {
+  const rig = await makeRig();
+  rig.coordinator.setKizChecker({ check: () => { throw Object.assign(new Error('gismt.noToken'), { code: 'gismt.noToken' }); } });
+  await rig.start();
+  await rig.scan(P(1).barcode);
+  await rig.scan(kizFor(1));
+  assert.equal(rig.state, 'kiz_unavailable');
+  assert.equal(rig.journal.records().at(-1).params?.cause ?? rig.journal.records().find((r) => r.reason === 'kiz.checkUnavailable')?.params?.cause, 'gismt.noToken');
+});
