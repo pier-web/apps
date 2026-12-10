@@ -333,7 +333,36 @@ async function versionApps() {
   }
 }
 
+// Помощник установки Pier (pier-launch.js) — с CDN Pier, а не копией в репозитории:
+// исправления (как Linux) доходят до магазина ближайшей пересборкой. Импорт прямо с
+// CDN здесь не годится: приложения магазина (Packplace, Passwords…) работают и без
+// сети, а модуль, недоступный при загрузке, ломает всю страницу. Поэтому сборка кладёт
+// свежий файл в src/ (в .gitignore) и дальше он едет как свой. CDN недоступен —
+// остаётся прошлый скачанный; его нет вовсе — сборка падает.
+const PIER_LAUNCH_URL = 'https://pier.bythe.net/launch/v1.js';
+
+async function refreshPierLaunch() {
+  const file = path.join(SRC, 'pier-launch.js');
+  try {
+    const response = await fetch(PIER_LAUNCH_URL, {
+      headers: { 'user-agent': USER_AGENT }, signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const text = await response.text();
+    if (!/export function launchApp/.test(text)) throw new Error('not the Pier launch helper');
+    await writeFile(file, text);
+  } catch (error) {
+    try {
+      await readFile(file);
+      console.warn(`  ! ${PIER_LAUNCH_URL}: ${error.message}; keeping the last downloaded copy`);
+    } catch {
+      throw new CatalogError(`${PIER_LAUNCH_URL}: ${error.message}, and there is no earlier copy in src/`);
+    }
+  }
+}
+
 async function main() {
+  await refreshPierLaunch();
   const catalog = JSON.parse(await readFile(path.join(ROOT, 'catalog.json'), 'utf8'));
   const seen = new Set();
   const loaded = [];

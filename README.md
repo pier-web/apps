@@ -325,8 +325,10 @@ node --expose-gc tools/packplace-soak.mjs --hours 12   # НФТ: 12 ч на эм
 `&workflow=fbs-by-task|returns|production-packing`, `&scan=p3,k3.0,p1`, `&emulator=0`,
 `&tab=…`, `?lang=en|ru|pseudo`.
 
-`src/pier-launch.js` — копия канонического `Web/pier-launch.js` из репозитория Pier.
-Обновлять копированием.
+`src/pier-launch.js` не хранится в репозитории: сборка берёт его с CDN Pier,
+`https://pier.bythe.net/launch/v1.js` (канонический `Web/pier-launch.js`), и кладёт в
+`src/` (файл в `.gitignore`). Импортировать прямо с CDN приложения магазина не могут:
+они работают и без сети. CDN недоступен — сборка оставляет прошлый скачанный файл.
 
 ## Проверка локально
 
