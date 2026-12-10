@@ -14,10 +14,13 @@ export const PIER_DOWNLOAD_URLS = {
   // x64-установщик: на Windows 11 ARM он идёт под эмуляцией; родной ARM64 —
   // Pier-Setup-arm64.exe в том же выпуске.
   windows: 'https://github.com/pier-web/pier/releases/latest/download/Pier-Setup-x64.exe',
+  // AppImage идёт на любом дистрибутиве без установки пакетов; .deb и .rpm — на
+  // странице выпуска.
+  linux: 'https://github.com/pier-web/pier/releases/latest/download/Pier-linux-x86_64.AppImage',
 };
 
 /**
- * ОС посетителя для выбора ссылки и подписи: 'macos', 'windows' или '' (неизвестно).
+ * ОС посетителя для выбора ссылки и подписи: 'macos', 'windows', 'linux' или '' (неизвестно).
  * Сначала берём userAgentData/platform, UA — только если платформа пуста (старые браузеры).
  * UA для Mac не смотрим: иначе ответ на пустой platform изменился бы, а macOS должна
  * вести себя как прежде. `^win` — не `win`: «Darwin» тоже содержит «win».
@@ -27,6 +30,8 @@ function detectOS() {
   if (/mac/i.test(platform)) return 'macos';
   if (/^win/i.test(platform)) return 'windows';
   if (!platform && /windows/i.test(navigator.userAgent || '')) return 'windows';
+  // Android тоже сообщает «Linux», но Pier для телефона нет.
+  if (/linux/i.test(platform) && !/android/i.test(navigator.userAgent || '')) return 'linux';
   return '';
 }
 
@@ -34,14 +39,14 @@ function detectOS() {
 export const PIER_DOWNLOAD_URL = PIER_DOWNLOAD_URLS[detectOS()] ?? PIER_DOWNLOAD_URLS.macos;
 
 /**
- * Предлагать приложение можно: это Mac или Windows и не сам Pier. iPad выдаёт себя за Mac,
- * но у Mac сенсорного экрана нет — любое касание значит «не Mac». На Windows сенсорный
- * экран бывает у ноутбуков и планшетов, поэтому касание там не проверяем.
+ * Предлагать приложение можно: это Mac, Windows или Linux и не сам Pier. iPad выдаёт себя
+ * за Mac, но у Mac сенсорного экрана нет — любое касание значит «не Mac». На Windows и
+ * Linux сенсорный экран бывает у ноутбуков и планшетов, поэтому касание там не проверяем.
  */
 export function canInstallApp() {
   if (window.epwa) return false;
   const os = detectOS();
-  if (os === 'windows') return !!PIER_DOWNLOAD_URLS.windows;
+  if (os === 'windows' || os === 'linux') return !!PIER_DOWNLOAD_URLS[os];
   return os === 'macos' && !navigator.maxTouchPoints;
 }
 
@@ -52,6 +57,7 @@ export function canInstallApp() {
 export function installLabel(lang = navigator.language || '') {
   const ru = /^ru\b/i.test(lang);
   if (detectOS() === 'windows') return ru ? 'Установить Pier для Windows' : 'Install Pier for Windows';
+  if (detectOS() === 'linux') return ru ? 'Установить Pier для Linux' : 'Install Pier for Linux';
   return ru ? 'Установить Pier' : 'Install Pier';
 }
 
