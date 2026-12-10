@@ -5,3 +5,4 @@ shots/
 .taste-skill/chrome-*
 .taste-skill/
 .cache/
+src/pier-launch.js
