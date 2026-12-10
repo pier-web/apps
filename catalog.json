@@ -13,6 +13,7 @@
     "https://apps.bythe.net/media-server/manifest.webmanifest",
     "https://apps.bythe.net/packplace/manifest.webmanifest",
     "https://liquidators.pages.dev/manifest.webmanifest",
-    "https://pastime.bythe.net/manifest.webmanifest"
+    "https://pastime.bythe.net/manifest.webmanifest",
+    "https://netmap.pier/manifest.webmanifest"
   ]
 }

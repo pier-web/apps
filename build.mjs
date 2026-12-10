@@ -30,6 +30,15 @@ const USER_AGENT = 'PierStoreBuilder/1';
 // правка их манифеста видна в витрине той же выкладкой, а не следующей.
 const SELF_ORIGIN = 'https://apps.bythe.net';
 
+// Приложения из зоны .pier (https://<имя>.pier/) обычным fetch не достать: имя
+// находится через DNS зоны или Mainline DHT, файлы приходят по p2p (iroh). Их
+// забирает помощник Pier `pier-overlay fetch`: он проверяет подпись зоны и хеш
+// выпуска и кладёт файлы в кэш, дальше сборка читает их как свои из src/.
+//   PIER_OVERLAY=…/pier-overlay — путь к помощнику (по умолчанию — из Pier.app);
+//   кэш — .cache/pier (в .gitignore).
+const PIER_OVERLAY = process.env.PIER_OVERLAY || '/Applications/Pier.app/Contents/Helpers/pier-overlay';
+const PIER_CACHE = path.join(ROOT, '.cache', 'pier');
+
 // Те же имена, что принимает Pier (docs/pier.md, «Разрешения»). Неизвестное —
 // ошибка: Pier его отбросит, а магазин показал бы обещание, которого нет.
 const KNOWN_PERMISSIONS = new Set([
@@ -59,8 +68,37 @@ function localSource(url) {
   return file;
 }
 
+const isPierZone = (url) => new URL(url).hostname.endsWith('.pier');
+const pierFetches = new Map();
+
+/** Папка текущего выпуска приложения <имя>.pier — один раз на имя за сборку. */
+function pierRelease(host) {
+  if (!pierFetches.has(host)) {
+    pierFetches.set(host, (async () => {
+      try {
+        const { stdout } = await run(PIER_OVERLAY, ['fetch', host, '--cache', PIER_CACHE], { timeout: 120_000 });
+        return JSON.parse(stdout).dir;
+      } catch (error) {
+        const reason = error.code === 'ENOENT' ? `no pier-overlay at ${PIER_OVERLAY} (set PIER_OVERLAY)` : error.stderr?.trim() || error.message;
+        throw new CatalogError(`${host}: cannot fetch from the .pier zone: ${reason}`);
+      }
+    })());
+  }
+  return pierFetches.get(host);
+}
+
+/** Адрес в зоне .pier → файл в скачанном выпуске (папка — её index.html). */
+async function pierSource(url) {
+  const u = new URL(url);
+  const dir = await pierRelease(u.hostname);
+  const relative = decodeURIComponent(u.pathname).replace(/^\/+/, '');
+  const file = path.join(dir, relative.endsWith('/') || !relative ? relative + 'index.html' : relative);
+  if (!file.startsWith(dir + path.sep)) throw new CatalogError(`${url}: path escapes the release`);
+  return file;
+}
+
 async function fetchChecked(url, accept) {
-  const local = localSource(url);
+  const local = isPierZone(url) ? await pierSource(url) : localSource(url);
   if (local) {
     try {
       return new Response(await readFile(local));
@@ -139,7 +177,8 @@ async function pierCheck(manifestURL) {
   if (!binary) return [];
   // Свой манифест ещё может быть не выложен — линтер читает файл из src/ (без
   // правил origin: у локального файла их нет, это проверяет loadApp выше).
-  const target = localSource(manifestURL) ?? manifestURL;
+  // Приложение .pier линтер Pier открывает сам, через тот же помощник.
+  const target = isPierZone(manifestURL) ? manifestURL : localSource(manifestURL) ?? manifestURL;
   try {
     const { stdout } = await run(binary, ['check', target, '--json'], { timeout: 60_000 });
     return JSON.parse(stdout);

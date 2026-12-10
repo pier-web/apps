@@ -4,3 +4,4 @@ node_modules/
 shots/
 .taste-skill/chrome-*
 .taste-skill/
+.cache/

@@ -21,6 +21,11 @@
 }
 ```
 
+Приложение из зоны `.pier` добавляется так же — адресом `https://<имя>.pier/manifest.webmanifest`
+(выкладка: `web-runtime publish <папка> --name <имя> --key <ключ.pem>`, см. docs/app-releases.md
+в репозитории Pier). Такие манифесты сборка забирает помощником Pier `pier-overlay`
+(`PIER_OVERLAY`, по умолчанию — из `/Applications/Pier.app`).
+
 Всё о приложении магазин берёт из самого манифеста:
 
 - `name`, `description`. Перевод на русский — в `translations.ru` (предложение W3C,
